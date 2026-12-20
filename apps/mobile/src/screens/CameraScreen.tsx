@@ -751,14 +751,17 @@ export const CameraScreen: React.FC<{ onSwitchToDirector: () => void }> = ({
   const tallyBorder =
     tally === 'program' ? COLORS.red : tally === 'preview' ? COLORS.green : 'transparent';
 
-  // Physical orientation geometry (UI window stays portrait-locked for zero flicker)
-  const isLandscapeLeft = orientation === 'landscapeLeft';
-  const isLandscapeRight = orientation === 'landscapeRight';
+  // On iPad, UIWindow rotates natively across all 4 orientations; keep chrome upright with no double-rotation.
+  // On iPhone, UIWindow stays portrait-locked for zero flicker while icons/bars follow CoreMotion gravity.
+  const isTablet = Math.min(winW, winH) >= 600;
+  const uiOrientation: DevicePhysicalOrientation = isTablet ? 'portrait' : orientation;
+  const isLandscapeLeft = uiOrientation === 'landscapeLeft';
+  const isLandscapeRight = uiOrientation === 'landscapeRight';
   const isLandscape = isLandscapeLeft || isLandscapeRight;
-  const isUpsideDown = orientation === 'portraitUpsideDown';
+  const isUpsideDown = uiOrientation === 'portraitUpsideDown';
   const safeTop = Math.max(insets.top, 10);
   const safeBottom = Math.max(insets.bottom, 12);
-  const usableTop = safeTop + 54;
+  const usableTop = isLandscape ? safeTop + 88 : safeTop + 54;
   const bottomDeckReserve = isLandscape ? safeBottom + 128 : safeBottom + 150;
   const usableBottom = winH - bottomDeckReserve - 8;
   const usableSpan = Math.max(260, usableBottom - usableTop);
@@ -792,28 +795,39 @@ export const CameraScreen: React.FC<{ onSwitchToDirector: () => void }> = ({
   const landscapeRulerW = Math.min(usableSpan, 332);
   const landscapeRulerH = 84;
 
-  // Sheet geometry: anchored flush bottom in portrait, centered upright card in landscape
-  const sheetCardW = isLandscape ? Math.min(winH - 72, 460) : winW;
-  const sheetMaxH = isLandscape ? Math.min(winW - 44, 340) : Math.round(winH * 0.72);
+  // Sheet geometry: flush bottom on iPhone portrait, upright centered card on iPhone landscape & iPad
+  const sheetCardW = isTablet
+    ? Math.min(winW - 48, 520)
+    : isLandscape
+      ? Math.min(winH - 72, 460)
+      : winW;
+  const sheetMaxH = isTablet
+    ? Math.min(winH - 96, 620)
+    : isLandscape
+      ? Math.min(winW - 44, 340)
+      : Math.round(winH * 0.72);
   const sheetInnerW = sheetCardW - 36;
   const clipTileW = Math.floor((sheetInnerW - 10) / 2);
-  const sheetWrapperStyle = isLandscape
-    ? [
-        styles.sheetCardLandscape,
-        {
-          width: sheetCardW,
-          maxHeight: sheetMaxH,
-          transform: [{ rotate: isLandscapeLeft ? '90deg' : '-90deg' }],
-        },
-      ]
-    : [
-        styles.sheet,
-        {
-          width: '100%' as const,
-          maxHeight: sheetMaxH,
-          paddingBottom: Math.max(insets.bottom, 16),
-        },
-      ];
+  const sheetWrapperStyle =
+    isLandscape || isTablet
+      ? [
+          styles.sheetCardLandscape,
+          {
+            width: sheetCardW,
+            maxHeight: sheetMaxH,
+            transform: isLandscape
+              ? [{ rotate: isLandscapeLeft ? '90deg' : '-90deg' }]
+              : [],
+          },
+        ]
+      : [
+          styles.sheet,
+          {
+            width: '100%' as const,
+            maxHeight: sheetMaxH,
+            paddingBottom: Math.max(insets.bottom, 16),
+          },
+        ];
 
   const renderPillOption = (
     key: string | number,
@@ -1106,41 +1120,60 @@ export const CameraScreen: React.FC<{ onSwitchToDirector: () => void }> = ({
       )}
 
       {/* 2. CLEAN MINIMAL TOP BAR (iPhone Camera / Blackmagic style) */}
-      <View style={[styles.topArea, { paddingTop: safeTop + 4 }]} pointerEvents="box-none">
-        <View style={styles.topBar}>
-          {/* Left: REC Timer OR Compact Resolution/FPS/Pro Toggle */}
+      <View
+        style={[
+          styles.topArea,
+          { paddingTop: safeTop + 4 },
+          isTablet && {
+            left: Math.max(20, (winW - 960) / 2),
+            right: Math.max(20, (winW - 960) / 2),
+          },
+        ]}
+        pointerEvents="box-none"
+      >
+        <View style={[styles.topBar, isLandscape && { alignItems: 'flex-start' }]}>
+          {/* Left: REC Timer OR Compact Resolution/FPS/Pro Toggle (ENTIRE pill rotates as one unit!) */}
           {isRecording ? (
-            <Pressable
-              style={styles.recPill}
-              onPress={() => isLandscape && setShowProBar((v) => !v)}
-            >
-              <OrientationRotator orientation={orientation} style={styles.recPillInner}>
+            isLandscape ? (
+              <Pressable
+                style={styles.recDotCircle}
+                onPress={() => setShowProBar((v) => !v)}
+              >
                 <View style={styles.recDotLive} />
-                {!isLandscape && (
+              </Pressable>
+            ) : (
+              <OrientationRotator orientation={uiOrientation}>
+                <Pressable style={styles.recPill} onPress={() => {}}>
+                  <View style={styles.recDotLive} />
                   <Text style={styles.recPillText}>{formatTimecode(recElapsedMs, settings.fps)}</Text>
-                )}
+                </Pressable>
               </OrientationRotator>
-            </Pressable>
+            )
           ) : (
-            <Pressable
-              style={styles.topChip}
-              onPress={() => setShowProBar((v) => !v)}
-            >
-              <OrientationRotator orientation={orientation} style={styles.topChipInner}>
-                <Text style={styles.topChipText}>{formatBadgeLabel}</Text>
-                {showProBar ? (
-                  <ChevronUp size={13} color={COLORS.amber} />
-                ) : (
-                  <ChevronDown size={13} color={COLORS.textMuted} />
-                )}
+            <View style={isLandscape ? styles.topChipLandscapeSlot : undefined}>
+              <OrientationRotator
+                orientation={uiOrientation}
+                style={isLandscape ? styles.topChipRotatorLandscape : undefined}
+              >
+                <Pressable
+                  style={styles.topChip}
+                  onPress={() => setShowProBar((v) => !v)}
+                >
+                  <Text numberOfLines={1} style={styles.topChipText}>{formatBadgeLabel}</Text>
+                  {showProBar ? (
+                    <ChevronUp size={13} color={COLORS.amber} />
+                  ) : (
+                    <ChevronDown size={13} color={COLORS.textMuted} />
+                  )}
+                </Pressable>
               </OrientationRotator>
-            </Pressable>
+            </View>
           )}
 
           {/* Center: Tally / AE-AF Lock / LAN badge (pill rotates WITH text!) */}
           <View style={styles.topCenter} pointerEvents="none">
             {!isLandscape && (
-              <OrientationRotator orientation={orientation}>
+              <OrientationRotator orientation={uiOrientation}>
                 {renderStatusPill()}
               </OrientationRotator>
             )}
@@ -1152,7 +1185,7 @@ export const CameraScreen: React.FC<{ onSwitchToDirector: () => void }> = ({
               style={[styles.iconCircle, settings.torch && styles.iconCircleAmber]}
               onPress={() => applyCameraPatch({ torch: !settings.torch })}
             >
-              <OrientationRotator orientation={orientation}>
+              <OrientationRotator orientation={uiOrientation}>
                 {settings.torch ? (
                   <Zap size={16} color="#000" />
                 ) : (
@@ -1165,7 +1198,7 @@ export const CameraScreen: React.FC<{ onSwitchToDirector: () => void }> = ({
               style={[styles.iconCircle, qrScanMode && styles.iconCircleAmber]}
               onPress={handleToggleQrScan}
             >
-              <OrientationRotator orientation={orientation}>
+              <OrientationRotator orientation={uiOrientation}>
                 <QrCode size={16} color={qrScanMode ? '#000' : COLORS.text} />
               </OrientationRotator>
             </Pressable>
@@ -1174,7 +1207,7 @@ export const CameraScreen: React.FC<{ onSwitchToDirector: () => void }> = ({
               style={[styles.iconCircle, sheetTab === 'lan' && styles.iconCircleCyan]}
               onPress={() => setSheetTab('lan')}
             >
-              <OrientationRotator orientation={orientation}>
+              <OrientationRotator orientation={uiOrientation}>
                 <Wifi size={16} color={lanStatus === 'connected' ? COLORS.green : COLORS.text} />
               </OrientationRotator>
             </Pressable>
@@ -1183,7 +1216,7 @@ export const CameraScreen: React.FC<{ onSwitchToDirector: () => void }> = ({
               style={[styles.iconCircle, sheetTab === 'pro' && styles.iconCircleAmber]}
               onPress={() => setSheetTab('pro')}
             >
-              <OrientationRotator orientation={orientation}>
+              <OrientationRotator orientation={uiOrientation}>
                 <SlidersHorizontal size={16} color={COLORS.text} />
               </OrientationRotator>
             </Pressable>
@@ -1195,7 +1228,7 @@ export const CameraScreen: React.FC<{ onSwitchToDirector: () => void }> = ({
                 onSwitchToDirector();
               }}
             >
-              <OrientationRotator orientation={orientation}>
+              <OrientationRotator orientation={uiOrientation}>
                 <MonitorPlay size={16} color="#fff" />
               </OrientationRotator>
             </Pressable>
@@ -1262,7 +1295,7 @@ export const CameraScreen: React.FC<{ onSwitchToDirector: () => void }> = ({
             maxZoom={capabilities.zoomRange[1]}
             presets={zoomPresets}
             activeLensLabel={activeLensLabel}
-            orientation={orientation}
+            orientation={uiOrientation}
             externalExpanded={rulerPinchActive}
             maxWidth={landscapeRulerW}
             onZoomChange={handleZoomChange}
@@ -1276,7 +1309,7 @@ export const CameraScreen: React.FC<{ onSwitchToDirector: () => void }> = ({
           pointerEvents="none"
           style={[styles.centerFloatWrap, { top: midY - 20 }]}
         >
-          <OrientationRotator orientation={orientation}>
+          <OrientationRotator orientation={uiOrientation}>
             <View style={styles.zoomFloatBadge}>
               <Text style={styles.zoomFloatText}>
                 {pinchZoomBadge.toFixed(1)}× · {Math.round(pinchZoomBadge * BASE_FOCAL_MM)}mm · {activeLensLabel}
@@ -1292,7 +1325,7 @@ export const CameraScreen: React.FC<{ onSwitchToDirector: () => void }> = ({
           pointerEvents="none"
           style={[styles.centerFloatWrap, { top: midY + 26, zIndex: 40 }]}
         >
-          <OrientationRotator orientation={orientation}>
+          <OrientationRotator orientation={uiOrientation}>
             <View style={styles.toast}>
               <Text style={styles.toastText}>{toastMsg}</Text>
             </View>
@@ -1308,6 +1341,7 @@ export const CameraScreen: React.FC<{ onSwitchToDirector: () => void }> = ({
           isLandscape && { paddingTop: 6, gap: 6 },
         ]}
       >
+        <View style={isTablet ? { width: '100%', maxWidth: 720, alignSelf: 'center', gap: 10 } : { gap: isLandscape ? 6 : 10 }}>
         {/* Portrait Apple-Style Sliding Zoom Ruler (sits right above PHOTO | VIDEO) */}
         {position === 'back' && zoomPresets.length > 0 && !isLandscape && (
           <Animated.View
@@ -1323,7 +1357,7 @@ export const CameraScreen: React.FC<{ onSwitchToDirector: () => void }> = ({
               maxZoom={capabilities.zoomRange[1]}
               presets={zoomPresets}
               activeLensLabel={activeLensLabel}
-              orientation={orientation}
+              orientation={uiOrientation}
               externalExpanded={rulerPinchActive}
               maxWidth={Math.min(winW - 36, 332)}
               onZoomChange={handleZoomChange}
@@ -1337,23 +1371,23 @@ export const CameraScreen: React.FC<{ onSwitchToDirector: () => void }> = ({
             style={styles.modeBtn}
             onPress={() => void switchMode('photo')}
           >
-            <OrientationRotator orientation={orientation}>
+            <OrientationRotator orientation={uiOrientation} style={styles.modeBtnInner}>
               <Text style={[styles.modeText, captureMode === 'photo' && styles.modeTextActive]}>
                 拍照
               </Text>
+              <View style={[styles.modeDot, captureMode !== 'photo' && { opacity: 0 }]} />
             </OrientationRotator>
-            {captureMode === 'photo' && <View style={styles.modeDot} />}
           </Pressable>
           <Pressable
             style={styles.modeBtn}
             onPress={() => void switchMode('video')}
           >
-            <OrientationRotator orientation={orientation}>
+            <OrientationRotator orientation={uiOrientation} style={styles.modeBtnInner}>
               <Text style={[styles.modeText, captureMode === 'video' && styles.modeTextActive]}>
                 录像
               </Text>
+              <View style={[styles.modeDot, captureMode !== 'video' && { opacity: 0 }]} />
             </OrientationRotator>
-            {captureMode === 'video' && <View style={styles.modeDot} />}
           </Pressable>
         </View>
 
@@ -1368,7 +1402,7 @@ export const CameraScreen: React.FC<{ onSwitchToDirector: () => void }> = ({
                 setSheetTab('clips');
               }}
             >
-              <OrientationRotator orientation={orientation} style={styles.thumbInner}>
+              <OrientationRotator orientation={uiOrientation} style={styles.thumbInner}>
                 {latestThumb ? (
                   <Image source={{ uri: latestThumb }} style={styles.thumbImg} />
                 ) : (
@@ -1402,16 +1436,17 @@ export const CameraScreen: React.FC<{ onSwitchToDirector: () => void }> = ({
               style={[styles.miniCircle, beauty.enabled && styles.miniCircleCyan]}
               onPress={() => setSheetTab('beauty')}
             >
-              <OrientationRotator orientation={orientation}>
+              <OrientationRotator orientation={uiOrientation}>
                 <Sparkles size={17} color={beauty.enabled ? '#000' : COLORS.text} />
               </OrientationRotator>
             </Pressable>
             <Pressable style={styles.flipBtn} onPress={handleFlipCamera}>
-              <OrientationRotator orientation={orientation}>
+              <OrientationRotator orientation={uiOrientation}>
                 <RefreshCcw size={21} color={COLORS.text} />
               </OrientationRotator>
             </Pressable>
           </View>
+        </View>
         </View>
       </View>
 
@@ -1422,7 +1457,7 @@ export const CameraScreen: React.FC<{ onSwitchToDirector: () => void }> = ({
         animationType="fade"
         onRequestClose={() => setActiveDial(null)}
       >
-        <View style={[styles.sheetOverlay, isLandscape && styles.sheetOverlayLandscape]}>
+        <View style={[styles.sheetOverlay, (isLandscape || isTablet) && styles.sheetOverlayLandscape]}>
           <Pressable
             style={StyleSheet.absoluteFill}
             onPress={() => setActiveDial(null)}
@@ -1655,10 +1690,10 @@ export const CameraScreen: React.FC<{ onSwitchToDirector: () => void }> = ({
       <Modal
         visible={sheetTab !== null}
         transparent
-        animationType={isLandscape ? 'fade' : 'slide'}
+        animationType={isLandscape || isTablet ? 'fade' : 'slide'}
         onRequestClose={() => setSheetTab(null)}
       >
-        <View style={[styles.sheetOverlay, isLandscape && styles.sheetOverlayLandscape]}>
+        <View style={[styles.sheetOverlay, (isLandscape || isTablet) && styles.sheetOverlayLandscape]}>
           <Pressable
             style={StyleSheet.absoluteFill}
             onPress={() => setSheetTab(null)}
@@ -1945,11 +1980,12 @@ const styles = StyleSheet.create({
 
   topArea: { position: 'absolute', top: 0, left: 10, right: 10, gap: 8, zIndex: 20 },
   topBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 },
-  topChip: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: 'rgba(12,12,14,0.76)', paddingHorizontal: 10, paddingVertical: 7, borderRadius: 999, borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.16)' },
-  topChipInner: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  topChipText: { color: COLORS.text, fontSize: 11.5, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  topChipLandscapeSlot: { width: 34, height: 80, alignItems: 'center', justifyContent: 'center' },
+  topChipRotatorLandscape: { width: 82, height: 32, alignItems: 'center', justifyContent: 'center' },
+  topChip: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, backgroundColor: 'rgba(12,12,14,0.76)', paddingHorizontal: 10, paddingVertical: 7, borderRadius: 999, borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.16)' },
+  topChipText: { color: COLORS.text, fontSize: 11.5, fontWeight: '700', fontVariant: ['tabular-nums'], flexShrink: 0 },
   recPill: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: 'rgba(185,28,28,0.92)', paddingHorizontal: 11, paddingVertical: 6, borderRadius: 999 },
-  recPillInner: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  recDotCircle: { width: 33, height: 33, borderRadius: 17, backgroundColor: 'rgba(185,28,28,0.92)', alignItems: 'center', justifyContent: 'center' },
   recInlinePill: { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: 'rgba(185,28,28,0.92)', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999, marginRight: 4 },
   formatInlineChip: { backgroundColor: 'rgba(255,255,255,0.1)', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999, marginRight: 4 },
   formatInlineText: { color: COLORS.text, fontSize: 10.5, fontWeight: '700', fontVariant: ['tabular-nums'] },
@@ -1987,7 +2023,8 @@ const styles = StyleSheet.create({
   zoomRow: { alignItems: 'center' },
 
   modeRow: { flexDirection: 'row', justifyContent: 'center', gap: 28 },
-  modeBtn: { alignItems: 'center', gap: 4, paddingVertical: 2 },
+  modeBtn: { alignItems: 'center', justifyContent: 'center', paddingVertical: 2, minWidth: 42 },
+  modeBtnInner: { alignItems: 'center', gap: 4 },
   modeText: { color: COLORS.textMuted, fontSize: 13, fontWeight: '700', letterSpacing: 1 },
   modeTextActive: { color: COLORS.amber },
   modeDot: { width: 5, height: 5, borderRadius: 2.5, backgroundColor: COLORS.amber },

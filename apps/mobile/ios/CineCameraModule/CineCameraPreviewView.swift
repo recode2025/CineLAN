@@ -44,13 +44,58 @@ public final class CineCameraPreviewView: UIView {
     super.layoutSubviews()
     previewLayer.frame = bounds
     CineCameraController.shared.attachPreviewLayer(previewLayer)
-    if let conn = previewLayer.connection {
+    updatePreviewRotation()
+  }
+
+  public override func didMoveToWindow() {
+    super.didMoveToWindow()
+    updatePreviewRotation()
+  }
+
+  private func updatePreviewRotation() {
+    guard let conn = previewLayer.connection else { return }
+
+    // iPhone stays portrait-locked (UI rotates via CoreMotion icons/bars without window flicker).
+    // iPad allows all 4 native window orientations, so preview tracks the interface orientation.
+    if UIDevice.current.userInterfaceIdiom != .pad {
       if #available(iOS 17.0, *) {
         if conn.isVideoRotationAngleSupported(90) {
           conn.videoRotationAngle = 90
         }
       } else if conn.isVideoOrientationSupported {
         conn.videoOrientation = .portrait
+      }
+      return
+    }
+
+    if #available(iOS 17.0, *),
+       let videoInput = CineCameraController.shared.session.inputs.compactMap({ $0 as? AVCaptureDeviceInput }).first(where: { $0.device.hasMediaType(.video) }) {
+      let coord = AVCaptureDevice.RotationCoordinator(device: videoInput.device, previewLayer: previewLayer)
+      let angle = coord.videoRotationAngleForHorizonLevelPreview
+      if angle.isFinite && conn.isVideoRotationAngleSupported(angle) {
+        conn.videoRotationAngle = angle
+        return
+      }
+    }
+
+    let iface = window?.windowScene?.interfaceOrientation ?? .portrait
+    if #available(iOS 17.0, *) {
+      let angle: CGFloat
+      switch iface {
+      case .landscapeRight: angle = 0
+      case .landscapeLeft: angle = 180
+      case .portraitUpsideDown: angle = 270
+      default: angle = 90
+      }
+      if conn.isVideoRotationAngleSupported(angle) {
+        conn.videoRotationAngle = angle
+      }
+    } else if conn.isVideoOrientationSupported {
+      switch iface {
+      case .landscapeRight: conn.videoOrientation = .landscapeRight
+      case .landscapeLeft: conn.videoOrientation = .landscapeLeft
+      case .portraitUpsideDown: conn.videoOrientation = .portraitUpsideDown
+      default: conn.videoOrientation = .portrait
       }
     }
   }

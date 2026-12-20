@@ -111,7 +111,10 @@ export const MobileDirectorScreen: React.FC<MobileDirectorScreenProps> = ({
   onSwitchToCamera,
 }) => {
   const insets = useSafeAreaInsets();
-  const { width: winW } = useWindowDimensions();
+  const { width: winW, height: winH } = useWindowDimensions();
+  const isTablet = Math.min(winW, winH) >= 600;
+  const isTabletLandscape = winW >= 900 && winW > winH;
+  const isTabletPortrait = isTablet && !isTabletLandscape;
 
   const [directorMode, setDirectorMode] = useState<DirectorMode>('host');
   const [showQr, setShowQr] = useState(true);
@@ -324,7 +327,18 @@ export const MobileDirectorScreen: React.FC<MobileDirectorScreenProps> = ({
     (d) => d.id === desktopSelectedId && d.role !== 'director'
   );
 
-  const mvTileW = Math.floor((winW - 24 - 16 - 8) / 2);
+  // Compute responsive multiview tile size for iPhone / iPad portrait / iPad landscape
+  const contentContainerW = isTabletLandscape
+    ? winW - 24
+    : isTabletPortrait
+      ? Math.min(winW - 24, 820)
+      : winW - 24;
+  const mvCols = isTabletPortrait ? 3 : isTabletLandscape ? (hostSnap.cameras.length >= 5 ? 3 : 2) : 2;
+  const mvAreaInnerW = isTabletLandscape
+    ? Math.floor((contentContainerW - 12) * 0.56) - 24
+    : contentContainerW - 24;
+  const mvTileW = Math.max(120, Math.floor((mvAreaInnerW - (mvCols - 1) * 8) / mvCols));
+  const qrSize = isTabletLandscape ? 128 : 154;
 
   return (
     <View style={[styles.root, { paddingTop: Math.max(insets.top, 8) }]}>
@@ -387,344 +401,350 @@ export const MobileDirectorScreen: React.FC<MobileDirectorScreenProps> = ({
         <ScrollView
           contentContainerStyle={[
             styles.scrollBody,
+            isTabletPortrait && styles.tabletPortraitBody,
             { paddingBottom: Math.max(insets.bottom, 14) + 12 },
           ]}
           showsVerticalScrollIndicator={false}
         >
-          {/* Server Bar */}
-          <View style={styles.panel}>
-            <View style={styles.rowBetween}>
-              <View style={{ flex: 1, gap: 2 }}>
-                <Text style={styles.monoAddr} numberOfLines={1}>
-                  {hostSnap.running ? hostSnap.wsUrl : hostSnap.statusNote}
-                </Text>
-                <Text style={styles.metaText}>
-                  {hostSnap.running
-                    ? `口令 ${hostSnap.token} · 端口 ${hostSnap.port}`
-                    : 'Wi-Fi 或个人热点内直连，无需电脑'}
-                </Text>
-              </View>
-              <View style={styles.actionRow}>
-                <Pressable
-                  style={[styles.iconKey, showQr && styles.iconKeyActive]}
-                  onPress={() => setShowQr((v) => !v)}
-                >
-                  <QrCode size={15} color={showQr ? '#000' : DECK.text} />
-                </Pressable>
-                <Pressable
-                  style={styles.iconKey}
-                  onPress={() => hostRef.current?.regenerateToken()}
-                >
-                  <RefreshCw size={14} color={DECK.muted} />
-                </Pressable>
-                <Pressable
-                  style={[styles.iconKey, hostSnap.running && styles.iconKeyOn]}
-                  onPress={() =>
-                    hostSnap.running ? void hostRef.current?.stop() : void hostRef.current?.start(9876)
-                  }
-                >
-                  <Power size={15} color={hostSnap.running ? '#fff' : DECK.text} />
-                </Pressable>
-              </View>
-            </View>
-
-            {/* Pairing QR */}
-            {showQr && hostSnap.running && hostQrPayload !== '' && (
-              <View style={styles.qrBlock}>
-                <QrCodeMatrix value={hostQrPayload} size={154} />
-                <View style={styles.qrMeta}>
-                  <Text style={styles.qrTitle}>机位手机扫码直连</Text>
-                  <Text style={styles.metaText}>
-                    开启热点或同 Wi-Fi 后，在相机右上角点扫码对准此码。
-                  </Text>
-                  {hostSnap.ips.length > 1 && (
-                    <Text style={styles.metaDim}>其他地址：{hostSnap.ips.join(' / ')}</Text>
-                  )}
-                </View>
-              </View>
-            )}
-          </View>
-
-          {/* PGM Program Monitor */}
-          <View style={[styles.monitorBox, hostSnap.isRecording && styles.monitorRec]}>
-            {hostPgmCam?.streamUrl ? (
-              <RTCView streamURL={hostPgmCam.streamUrl} style={styles.monitorVideo} objectFit="contain" />
-            ) : (
-              <View style={styles.monitorEmpty}>
-                <Tv size={24} color={DECK.dim} />
-                <Text style={styles.emptyText}>
-                  {hostSnap.cameras.length === 0 ? '等待机位接入' : '等待主切画面'}
-                </Text>
-              </View>
-            )}
-            <View style={[styles.tallyTag, { backgroundColor: DECK.pgm }]}>
-              <Text style={styles.tallyTagText}>
-                PGM{hostPgmCam ? ` · ${hostPgmCam.info.name}` : ''}
-              </Text>
-            </View>
-            {hostSnap.isRecording && (
-              <View style={styles.recBadge}>
-                <View style={styles.recDot} />
-                <Text style={styles.tallyTagText}>
-                  {formatElapsed(hostElapsedMs)} · {hostSnap.cutCount} 切
-                </Text>
-              </View>
-            )}
-          </View>
-
-          {/* Direct P2P Multiview Tiles */}
-          <View style={styles.panel}>
-            <View style={styles.rowBetween}>
-              <Text style={styles.sectionLabel}>多机位监看 ({hostSnap.cameras.length})</Text>
-              <Text style={styles.metaDim}>单击预监 · 双击直切</Text>
-            </View>
-            {hostSnap.cameras.length === 0 ? (
-              <View style={styles.emptySlot}>
-                <Text style={styles.emptyText}>建议直连 2–3 台机位（P2P 低延迟）</Text>
-              </View>
-            ) : (
-              <View style={styles.mvGrid}>
-                {hostSnap.cameras.map((cam, idx) => {
-                  const isPgm = cam.deviceId === hostSnap.programId;
-                  const isPvw = cam.deviceId === hostSnap.previewId && !isPgm;
-                  return (
+          <View style={isTabletLandscape ? styles.splitDesk : styles.stackDesk}>
+            {/* LEFT COLUMN on iPad Landscape: Server + QR + PGM + Transport + EDL */}
+            <View style={isTabletLandscape ? styles.deskLeft : styles.stackCol}>
+              {/* Server Bar */}
+              <View style={styles.panel}>
+                <View style={styles.rowBetween}>
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <Text style={styles.monoAddr} numberOfLines={1}>
+                      {hostSnap.running ? hostSnap.wsUrl : hostSnap.statusNote}
+                    </Text>
+                    <Text style={styles.metaText}>
+                      {hostSnap.running
+                        ? `口令 ${hostSnap.token} · 端口 ${hostSnap.port}`
+                        : 'Wi-Fi 或个人热点内直连，无需电脑'}
+                    </Text>
+                  </View>
+                  <View style={styles.actionRow}>
                     <Pressable
-                      key={cam.deviceId}
-                      style={[
-                        styles.mvTile,
-                        { width: mvTileW },
-                        isPgm && { borderColor: DECK.pgm },
-                        isPvw && { borderColor: DECK.pvw },
-                      ]}
-                      onPress={() => handleHostTileTap(cam.deviceId)}
+                      style={[styles.iconKey, showQr && styles.iconKeyActive]}
+                      onPress={() => setShowQr((v) => !v)}
                     >
-                      {cam.streamUrl ? (
-                        <RTCView
-                          streamURL={cam.streamUrl}
-                          style={styles.mvVideo}
-                          objectFit="cover"
-                        />
-                      ) : (
-                        <View style={styles.mvEmpty}>
-                          <Smartphone size={18} color={DECK.dim} />
-                        </View>
-                      )}
-                      <View style={styles.mvLabelBar}>
-                        <Text style={styles.mvIdx}>{idx + 1}</Text>
-                        <Text style={styles.mvName} numberOfLines={1}>
-                          {cam.info.name}
-                        </Text>
-                        {(isPgm || isPvw) && (
-                          <View
-                            style={[
-                              styles.mvTallyPill,
-                              { backgroundColor: isPgm ? DECK.pgm : DECK.pvw },
-                            ]}
-                          >
-                            <Text style={styles.mvTallyText}>{isPgm ? 'PGM' : 'PVW'}</Text>
-                          </View>
-                        )}
-                      </View>
-                      {cam.ackStatus === 'rec-ok' && (
-                        <View style={styles.isoDot} />
-                      )}
+                      <QrCode size={15} color={showQr ? '#000' : DECK.text} />
                     </Pressable>
-                  );
-                })}
-              </View>
-            )}
-          </View>
+                    <Pressable
+                      style={styles.iconKey}
+                      onPress={() => hostRef.current?.regenerateToken()}
+                    >
+                      <RefreshCw size={14} color={DECK.muted} />
+                    </Pressable>
+                    <Pressable
+                      style={[styles.iconKey, hostSnap.running && styles.iconKeyOn]}
+                      onPress={() =>
+                        hostSnap.running ? void hostRef.current?.stop() : void hostRef.current?.start(9876)
+                      }
+                    >
+                      <Power size={15} color={hostSnap.running ? '#fff' : DECK.text} />
+                    </Pressable>
+                  </View>
+                </View>
 
-          {/* Hardware Switcher Transport */}
-          <View style={styles.transportRow}>
-            <Pressable
-              style={[styles.transportBtn, styles.btnCut]}
-              onPress={() => hostRef.current?.cut()}
-            >
-              <Text style={styles.transportMain}>CUT</Text>
-              <Text style={styles.transportSub}>硬切</Text>
-            </Pressable>
-            <Pressable
-              style={[styles.transportBtn, styles.btnAuto]}
-              onPress={() => hostRef.current?.autoDissolve()}
-            >
-              <Text style={styles.transportMain}>AUTO</Text>
-              <Text style={styles.transportSub}>叠化</Text>
-            </Pressable>
-            <Pressable
-              style={[
-                styles.transportBtn,
-                hostSnap.isRecording ? styles.btnStop : styles.btnRec,
-              ]}
-              onPress={() =>
-                hostSnap.isRecording
-                  ? void hostRef.current?.stopRecording()
-                  : hostRef.current?.startRecording(30)
-              }
-            >
-              {hostSnap.isRecording ? (
-                <Square size={15} color="#fff" fill="#fff" />
-              ) : (
-                <Circle size={15} color="#fff" fill="#fff" />
+                {/* Pairing QR */}
+                {showQr && hostSnap.running && hostQrPayload !== '' && (
+                  <View style={styles.qrBlock}>
+                    <QrCodeMatrix value={hostQrPayload} size={qrSize} />
+                    <View style={styles.qrMeta}>
+                      <Text style={styles.qrTitle}>机位手机扫码直连</Text>
+                      <Text style={styles.metaText}>
+                        开启热点或同 Wi-Fi 后，在相机右上角点扫码对准此码。
+                      </Text>
+                      {hostSnap.ips.length > 1 && (
+                        <Text style={styles.metaDim}>其他地址：{hostSnap.ips.join(' / ')}</Text>
+                      )}
+                    </View>
+                  </View>
+                )}
+              </View>
+
+              {/* PGM Program Monitor */}
+              <View style={[styles.monitorBox, hostSnap.isRecording && styles.monitorRec]}>
+                {hostPgmCam?.streamUrl ? (
+                  <RTCView streamURL={hostPgmCam.streamUrl} style={styles.monitorVideo} objectFit="contain" />
+                ) : (
+                  <View style={styles.monitorEmpty}>
+                    <Tv size={24} color={DECK.dim} />
+                    <Text style={styles.emptyText}>
+                      {hostSnap.cameras.length === 0 ? '等待机位接入' : '等待主切画面'}
+                    </Text>
+                  </View>
+                )}
+                <View style={[styles.tallyTag, { backgroundColor: DECK.pgm }]}>
+                  <Text style={styles.tallyTagText}>
+                    PGM{hostPgmCam ? ` · ${hostPgmCam.info.name}` : ''}
+                  </Text>
+                </View>
+                {hostSnap.isRecording && (
+                  <View style={styles.recBadge}>
+                    <View style={styles.recDot} />
+                    <Text style={styles.tallyTagText}>
+                      {formatElapsed(hostElapsedMs)} · {hostSnap.cutCount} 切
+                    </Text>
+                  </View>
+                )}
+              </View>
+
+              {/* Hardware Switcher Transport */}
+              <View style={styles.transportRow}>
+                <Pressable
+                  style={[styles.transportBtn, styles.btnCut]}
+                  onPress={() => hostRef.current?.cut()}
+                >
+                  <Text style={styles.transportMain}>CUT</Text>
+                  <Text style={styles.transportSub}>硬切</Text>
+                </Pressable>
+                <Pressable
+                  style={[styles.transportBtn, styles.btnAuto]}
+                  onPress={() => hostRef.current?.autoDissolve()}
+                >
+                  <Text style={styles.transportMain}>AUTO</Text>
+                  <Text style={styles.transportSub}>叠化</Text>
+                </Pressable>
+                <Pressable
+                  style={[
+                    styles.transportBtn,
+                    hostSnap.isRecording ? styles.btnStop : styles.btnRec,
+                  ]}
+                  onPress={() =>
+                    hostSnap.isRecording
+                      ? void hostRef.current?.stopRecording()
+                      : hostRef.current?.startRecording(30)
+                  }
+                >
+                  {hostSnap.isRecording ? (
+                    <Square size={15} color="#fff" fill="#fff" />
+                  ) : (
+                    <Circle size={15} color="#fff" fill="#fff" />
+                  )}
+                  <Text style={styles.transportSub}>
+                    {hostSnap.isRecording ? '停止/导EDL' : '同期开录'}
+                  </Text>
+                </Pressable>
+              </View>
+
+              {/* EDL Export Strip */}
+              {hostSnap.lastEdlText && (
+                <View style={styles.panel}>
+                  <View style={styles.rowBetween}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
+                      <FileCode2 size={15} color={DECK.amber} />
+                      <Text style={styles.monoAddr} numberOfLines={1}>
+                        {hostSnap.lastEdlFileName || 'timeline.edl'}
+                      </Text>
+                    </View>
+                    <Pressable style={styles.shareBtn} onPress={() => void handleShareEdl()}>
+                      <Share2 size={13} color="#000" />
+                      <Text style={styles.shareBtnText}>导出共享</Text>
+                    </Pressable>
+                  </View>
+                  <Text style={styles.edlPreview} numberOfLines={4}>
+                    {hostSnap.lastEdlText.trim()}
+                  </Text>
+                </View>
               )}
-              <Text style={styles.transportSub}>
-                {hostSnap.isRecording ? '停止/导EDL' : '同期开录'}
-              </Text>
-            </Pressable>
+            </View>
+
+            {/* RIGHT COLUMN on iPad Landscape: Multiview Grid + Remote Camera Controls */}
+            <View style={isTabletLandscape ? styles.deskRight : styles.stackCol}>
+              <View style={styles.panel}>
+                <View style={styles.rowBetween}>
+                  <Text style={styles.sectionLabel}>多机位监看 ({hostSnap.cameras.length})</Text>
+                  <Text style={styles.metaDim}>单击预监 · 双击直切</Text>
+                </View>
+                {hostSnap.cameras.length === 0 ? (
+                  <View style={styles.emptySlot}>
+                    <Text style={styles.emptyText}>建议直连 2–3 台机位（P2P 低延迟）</Text>
+                  </View>
+                ) : (
+                  <View style={styles.mvGrid}>
+                    {hostSnap.cameras.map((cam, idx) => {
+                      const isPgm = cam.deviceId === hostSnap.programId;
+                      const isPvw = cam.deviceId === hostSnap.previewId && !isPgm;
+                      return (
+                        <Pressable
+                          key={cam.deviceId}
+                          style={[
+                            styles.mvTile,
+                            { width: mvTileW },
+                            isPgm && { borderColor: DECK.pgm },
+                            isPvw && { borderColor: DECK.pvw },
+                          ]}
+                          onPress={() => handleHostTileTap(cam.deviceId)}
+                        >
+                          {cam.streamUrl ? (
+                            <RTCView
+                              streamURL={cam.streamUrl}
+                              style={styles.mvVideo}
+                              objectFit="cover"
+                            />
+                          ) : (
+                            <View style={styles.mvEmpty}>
+                              <Smartphone size={18} color={DECK.dim} />
+                            </View>
+                          )}
+                          <View style={styles.mvLabelBar}>
+                            <Text style={styles.mvIdx}>{idx + 1}</Text>
+                            <Text style={styles.mvName} numberOfLines={1}>
+                              {cam.info.name}
+                            </Text>
+                            {(isPgm || isPvw) && (
+                              <View
+                                style={[
+                                  styles.mvTallyPill,
+                                  { backgroundColor: isPgm ? DECK.pgm : DECK.pvw },
+                                ]}
+                              >
+                                <Text style={styles.mvTallyText}>{isPgm ? 'PGM' : 'PVW'}</Text>
+                              </View>
+                            )}
+                          </View>
+                          {cam.ackStatus === 'rec-ok' && <View style={styles.isoDot} />}
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                )}
+              </View>
+
+              {/* Selected Camera Remote Control */}
+              {hostSelectedCam && (
+                <View style={styles.panel}>
+                  <View style={styles.rowBetween}>
+                    <Text style={styles.sectionLabel}>机位遥控 · {hostSelectedCam.info.name}</Text>
+                    <Pressable
+                      style={styles.smallAction}
+                      onPress={() =>
+                        hostRef.current?.triggerCapturePhoto(
+                          hostSelectedCam.deviceId,
+                          Boolean(hostSelectedCam.info.beauty?.enabled)
+                        )
+                      }
+                    >
+                      <Camera size={13} color={DECK.text} />
+                      <Text style={styles.smallActionText}>抓拍</Text>
+                    </Pressable>
+                  </View>
+
+                  <View style={styles.controlLine}>
+                    <Text style={styles.ctrlLabel}>ISO {hostSelectedCam.info.settings.iso}</Text>
+                    <Slider
+                      style={{ flex: 1, height: 30 }}
+                      minimumValue={50}
+                      maximumValue={3200}
+                      step={50}
+                      value={hostSelectedCam.info.settings.iso}
+                      minimumTrackTintColor={DECK.amber}
+                      maximumTrackTintColor="#2e2e34"
+                      thumbTintColor={DECK.amber}
+                      onSlidingComplete={(val) =>
+                        hostRef.current?.sendCameraSettings(hostSelectedCam.deviceId, {
+                          autoExposure: false,
+                          iso: Math.round(val),
+                        })
+                      }
+                    />
+                  </View>
+
+                  <View style={styles.controlLine}>
+                    <Text style={styles.ctrlLabel}>
+                      WB {hostSelectedCam.info.settings.whiteBalanceKelvin}K
+                    </Text>
+                    <Slider
+                      style={{ flex: 1, height: 30 }}
+                      minimumValue={2800}
+                      maximumValue={7500}
+                      step={100}
+                      value={hostSelectedCam.info.settings.whiteBalanceKelvin}
+                      minimumTrackTintColor={DECK.amber}
+                      maximumTrackTintColor="#2e2e34"
+                      thumbTintColor={DECK.amber}
+                      onSlidingComplete={(val) =>
+                        hostRef.current?.sendCameraSettings(hostSelectedCam.deviceId, {
+                          autoWhiteBalance: false,
+                          whiteBalanceKelvin: Math.round(val),
+                        })
+                      }
+                    />
+                  </View>
+
+                  <View style={styles.toggleRow}>
+                    <View style={styles.toggleItem}>
+                      <Text style={styles.metaText}>AE</Text>
+                      <Switch
+                        value={hostSelectedCam.info.settings.autoExposure}
+                        onValueChange={(v) =>
+                          hostRef.current?.sendCameraSettings(hostSelectedCam.deviceId, {
+                            autoExposure: v,
+                          })
+                        }
+                        style={{ transform: [{ scale: 0.85 }] }}
+                      />
+                    </View>
+                    <Pressable
+                      style={[
+                        styles.flagKey,
+                        hostSelectedCam.info.settings.torch && styles.flagKeyActive,
+                      ]}
+                      onPress={() =>
+                        hostRef.current?.sendCameraSettings(hostSelectedCam.deviceId, {
+                          torch: !hostSelectedCam.info.settings.torch,
+                        })
+                      }
+                    >
+                      <Zap
+                        size={13}
+                        color={hostSelectedCam.info.settings.torch ? '#000' : DECK.muted}
+                      />
+                      <Text
+                        style={[
+                          styles.flagKeyText,
+                          hostSelectedCam.info.settings.torch && { color: '#000' },
+                        ]}
+                      >
+                        补光
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      style={[
+                        styles.flagKey,
+                        hostSelectedCam.info.beauty?.enabled && styles.flagKeyActive,
+                      ]}
+                      onPress={() =>
+                        hostRef.current?.sendCameraBeauty(hostSelectedCam.deviceId, {
+                          enabled: !hostSelectedCam.info.beauty?.enabled,
+                        })
+                      }
+                    >
+                      <Sparkles
+                        size={13}
+                        color={hostSelectedCam.info.beauty?.enabled ? '#000' : DECK.muted}
+                      />
+                      <Text
+                        style={[
+                          styles.flagKeyText,
+                          hostSelectedCam.info.beauty?.enabled && { color: '#000' },
+                        ]}
+                      >
+                        美颜
+                      </Text>
+                    </Pressable>
+                  </View>
+                </View>
+              )}
+            </View>
           </View>
-
-          {/* EDL Export Strip */}
-          {hostSnap.lastEdlText && (
-            <View style={styles.panel}>
-              <View style={styles.rowBetween}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
-                  <FileCode2 size={15} color={DECK.amber} />
-                  <Text style={styles.monoAddr} numberOfLines={1}>
-                    {hostSnap.lastEdlFileName || 'timeline.edl'}
-                  </Text>
-                </View>
-                <Pressable style={styles.shareBtn} onPress={() => void handleShareEdl()}>
-                  <Share2 size={13} color="#000" />
-                  <Text style={styles.shareBtnText}>导出共享</Text>
-                </Pressable>
-              </View>
-              <Text style={styles.edlPreview} numberOfLines={4}>
-                {hostSnap.lastEdlText.trim()}
-              </Text>
-            </View>
-          )}
-
-          {/* Selected Camera Remote Control */}
-          {hostSelectedCam && (
-            <View style={styles.panel}>
-              <View style={styles.rowBetween}>
-                <Text style={styles.sectionLabel}>机位遥控 · {hostSelectedCam.info.name}</Text>
-                <Pressable
-                  style={styles.smallAction}
-                  onPress={() =>
-                    hostRef.current?.triggerCapturePhoto(
-                      hostSelectedCam.deviceId,
-                      Boolean(hostSelectedCam.info.beauty?.enabled)
-                    )
-                  }
-                >
-                  <Camera size={13} color={DECK.text} />
-                  <Text style={styles.smallActionText}>抓拍</Text>
-                </Pressable>
-              </View>
-
-              <View style={styles.controlLine}>
-                <Text style={styles.ctrlLabel}>ISO {hostSelectedCam.info.settings.iso}</Text>
-                <Slider
-                  style={{ flex: 1, height: 30 }}
-                  minimumValue={50}
-                  maximumValue={3200}
-                  step={50}
-                  value={hostSelectedCam.info.settings.iso}
-                  minimumTrackTintColor={DECK.amber}
-                  maximumTrackTintColor="#2e2e34"
-                  thumbTintColor={DECK.amber}
-                  onSlidingComplete={(val) =>
-                    hostRef.current?.sendCameraSettings(hostSelectedCam.deviceId, {
-                      autoExposure: false,
-                      iso: Math.round(val),
-                    })
-                  }
-                />
-              </View>
-
-              <View style={styles.controlLine}>
-                <Text style={styles.ctrlLabel}>
-                  WB {hostSelectedCam.info.settings.whiteBalanceKelvin}K
-                </Text>
-                <Slider
-                  style={{ flex: 1, height: 30 }}
-                  minimumValue={2800}
-                  maximumValue={7500}
-                  step={100}
-                  value={hostSelectedCam.info.settings.whiteBalanceKelvin}
-                  minimumTrackTintColor={DECK.amber}
-                  maximumTrackTintColor="#2e2e34"
-                  thumbTintColor={DECK.amber}
-                  onSlidingComplete={(val) =>
-                    hostRef.current?.sendCameraSettings(hostSelectedCam.deviceId, {
-                      autoWhiteBalance: false,
-                      whiteBalanceKelvin: Math.round(val),
-                    })
-                  }
-                />
-              </View>
-
-              <View style={styles.toggleRow}>
-                <View style={styles.toggleItem}>
-                  <Text style={styles.metaText}>AE</Text>
-                  <Switch
-                    value={hostSelectedCam.info.settings.autoExposure}
-                    onValueChange={(v) =>
-                      hostRef.current?.sendCameraSettings(hostSelectedCam.deviceId, {
-                        autoExposure: v,
-                      })
-                    }
-                    style={{ transform: [{ scale: 0.85 }] }}
-                  />
-                </View>
-                <Pressable
-                  style={[
-                    styles.flagKey,
-                    hostSelectedCam.info.settings.torch && styles.flagKeyActive,
-                  ]}
-                  onPress={() =>
-                    hostRef.current?.sendCameraSettings(hostSelectedCam.deviceId, {
-                      torch: !hostSelectedCam.info.settings.torch,
-                    })
-                  }
-                >
-                  <Zap
-                    size={13}
-                    color={hostSelectedCam.info.settings.torch ? '#000' : DECK.muted}
-                  />
-                  <Text
-                    style={[
-                      styles.flagKeyText,
-                      hostSelectedCam.info.settings.torch && { color: '#000' },
-                    ]}
-                  >
-                    补光
-                  </Text>
-                </Pressable>
-                <Pressable
-                  style={[
-                    styles.flagKey,
-                    hostSelectedCam.info.beauty?.enabled && styles.flagKeyActive,
-                  ]}
-                  onPress={() =>
-                    hostRef.current?.sendCameraBeauty(hostSelectedCam.deviceId, {
-                      enabled: !hostSelectedCam.info.beauty?.enabled,
-                    })
-                  }
-                >
-                  <Sparkles
-                    size={13}
-                    color={hostSelectedCam.info.beauty?.enabled ? '#000' : DECK.muted}
-                  />
-                  <Text
-                    style={[
-                      styles.flagKeyText,
-                      hostSelectedCam.info.beauty?.enabled && { color: '#000' },
-                    ]}
-                  >
-                    美颜
-                  </Text>
-                </Pressable>
-              </View>
-            </View>
-          )}
         </ScrollView>
       )}
 
       {/* ==================== MODE B: DESKTOP HUB CLIENT ==================== */}
       {directorMode === 'desktop' && clientStatus !== 'connected' && (
-        <ScrollView contentContainerStyle={styles.scrollBody}>
+        <ScrollView contentContainerStyle={[styles.scrollBody, isTablet && styles.tabletConnectBody]}>
           <View style={styles.panel}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
               <Wifi size={15} color={DECK.muted} />
@@ -765,6 +785,7 @@ export const MobileDirectorScreen: React.FC<MobileDirectorScreenProps> = ({
         <ScrollView
           contentContainerStyle={[
             styles.scrollBody,
+            isTabletPortrait && styles.tabletPortraitBody,
             { paddingBottom: Math.max(insets.bottom, 14) + 12 },
           ]}
           showsVerticalScrollIndicator={false}
@@ -1035,6 +1056,13 @@ const styles = StyleSheet.create({
   statusChipText: { color: DECK.text, fontSize: 11, fontWeight: '700', fontVariant: ['tabular-nums'] },
 
   scrollBody: { padding: 12, gap: 10 },
+  tabletPortraitBody: { width: '100%', maxWidth: 820, alignSelf: 'center' },
+  tabletConnectBody: { width: '100%', maxWidth: 480, alignSelf: 'center', paddingTop: 28 },
+  splitDesk: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
+  deskLeft: { flex: 5, gap: 10 },
+  deskRight: { flex: 6, gap: 10 },
+  stackDesk: { gap: 10 },
+  stackCol: { gap: 10 },
   panel: {
     backgroundColor: DECK.panel,
     borderRadius: 10,

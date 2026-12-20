@@ -22,11 +22,11 @@
       "versions": [
         {
           "version": "0.1.0",
-          "buildVersion": "6",
-          "date": "2026-12-20T05:35:25Z",
-          "localizedDescription": "v0.1.0 (build 6): Standalone Phone-as-Host LAN Director (iOS NWListener + Android ServerSocket WebSocket server, Bonjour/NSD discovery, vector QR pairing, direct P2P WebRTC monitoring, synced Multi-ISO recording, CMX 3600 EDL export/share), broadcast matte UI polish, and real HD/4K format readout in landscape.",
+          "buildVersion": "7",
+          "date": "2026-12-20T05:44:22Z",
+          "localizedDescription": "v0.1.0 (build 7): Fixed rotated HD 30/REC pill overflow in landscape, and added full iPad adaptation (4-way native orientation, RotationCoordinator preview syncing, centered sheets & capped controls, 2-column ATEM Director console in iPad landscape and 3-column grid in portrait).",
           "downloadURL": "https://github.com/recode2025/CineLAN/releases/download/v0.1.0/CineLAN-0.1.0-ios-unsigned.ipa",
-          "size": 14806239,
+          "size": 14809682,
           "minOSVersion": "15.1"
         }
       ],
