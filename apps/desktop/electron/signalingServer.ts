@@ -13,6 +13,7 @@ import {
   serializeCineMessage,
   type CameraDeviceInfo,
   type CineMessage,
+  type DeviceRole,
 } from '@cinelan/protocol';
 import { buildMobileWebCameraHtml } from './cameraWebClient.js';
 import { ensureLocalCaAndLanCert, type LocalTlsBundle } from './localTls.js';
@@ -299,6 +300,24 @@ export class CineLanSignalingServer {
           return;
         }
 
+        // Director-role remote control messages: forward hub commands / monitor requests to renderer,
+        // and relay per-camera commands directly to the target camera socket.
+        const senderSession = registeredId ? this.clients.get(registeredId) : undefined;
+        if (senderSession?.device.role === 'director') {
+          if (msg.type === 'director:command' || msg.type === 'monitor:request') {
+            this.events.onSignalForDirector(msg);
+            return;
+          }
+          if (
+            msg.type === 'camera:set-settings' ||
+            msg.type === 'camera:set-beauty' ||
+            msg.type === 'camera:capture-photo'
+          ) {
+            this.sendToDevice(msg.deviceId, msg);
+            return;
+          }
+        }
+
         // Forward WebRTC signaling and record ACKs to desktop renderer
         if (
           msg.type === 'webrtc:offer' ||
@@ -346,6 +365,15 @@ export class CineLanSignalingServer {
     const encoded = serializeCineMessage(msg);
     for (const session of this.clients.values()) {
       if (session.ws.readyState === WebSocket.OPEN) {
+        session.ws.send(encoded);
+      }
+    }
+  }
+
+  broadcastToRole(role: DeviceRole, msg: CineMessage): void {
+    const encoded = serializeCineMessage(msg);
+    for (const session of this.clients.values()) {
+      if (session.device.role === role && session.ws.readyState === WebSocket.OPEN) {
         session.ws.send(encoded);
       }
     }

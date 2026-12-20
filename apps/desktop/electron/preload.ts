@@ -13,6 +13,8 @@ const api = {
   sendToDevice: (deviceId: string, msg: CineMessage): Promise<boolean> =>
     ipcRenderer.invoke('cinelan:send-to-device', deviceId, msg),
   broadcast: (msg: CineMessage): Promise<boolean> => ipcRenderer.invoke('cinelan:broadcast', msg),
+  broadcastToDirectors: (msg: CineMessage): Promise<boolean> =>
+    ipcRenderer.invoke('cinelan:broadcast-directors', msg),
   listScreenSources: () => ipcRenderer.invoke('cinelan:list-screen-sources'),
   startRecordingTrack: (params: {
     trackId: string;

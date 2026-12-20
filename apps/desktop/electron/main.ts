@@ -208,6 +208,11 @@ function registerIpcHandlers(): void {
     return true;
   });
 
+  ipcMain.handle('cinelan:broadcast-directors', (_event, msg: CineMessage) => {
+    signaling?.broadcastToRole('director', msg);
+    return true;
+  });
+
   ipcMain.handle('cinelan:list-screen-sources', async () => {
     try {
       const sources = await desktopCapturer.getSources({

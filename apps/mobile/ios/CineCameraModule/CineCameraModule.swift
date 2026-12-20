@@ -1,5 +1,6 @@
 import Foundation
 import React
+import UIKit
 
 @objc(CineCameraModule)
 public final class CineCameraModule: RCTEventEmitter {
@@ -16,6 +17,10 @@ public final class CineCameraModule: RCTEventEmitter {
       guard let self = self, self.hasListeners else { return }
       self.sendEvent(withName: "CineCameraRecordingFinished", body: info)
     }
+    controller.onOrientationChanged = { [weak self] orientation in
+      guard let self = self, self.hasListeners else { return }
+      self.sendEvent(withName: "CineCameraOrientationChanged", body: ["orientation": orientation])
+    }
   }
 
   @objc
@@ -24,7 +29,11 @@ public final class CineCameraModule: RCTEventEmitter {
   }
 
   public override func supportedEvents() -> [String]! {
-    return ["CineCameraQrScanned", "CineCameraRecordingFinished"]
+    return [
+      "CineCameraQrScanned",
+      "CineCameraRecordingFinished",
+      "CineCameraOrientationChanged",
+    ]
   }
 
   public override func startObserving() {
@@ -33,6 +42,18 @@ public final class CineCameraModule: RCTEventEmitter {
 
   public override func stopObserving() {
     hasListeners = false
+  }
+
+  @objc
+  public func setKeepAwake(
+    _ enabled: Bool,
+    resolver resolve: @escaping RCTPromiseResolveBlock,
+    rejecter reject: @escaping RCTPromiseRejectBlock
+  ) {
+    DispatchQueue.main.async {
+      UIApplication.shared.isIdleTimerDisabled = enabled
+      resolve(true)
+    }
   }
 
   @objc
@@ -51,14 +72,17 @@ public final class CineCameraModule: RCTEventEmitter {
     resolver resolve: @escaping RCTPromiseResolveBlock,
     rejecter reject: @escaping RCTPromiseRejectBlock
   ) {
-    let lens = (options["lens"] as? String) ?? "wide"
+    let position = (options["position"] as? String)
+      ?? (((options["lens"] as? String) == "front") ? "front" : "back")
+    let mode = (options["mode"] as? String) ?? "video"
     let width = (options["width"] as? NSNumber)?.intValue ?? 1920
     let height = (options["height"] as? NSNumber)?.intValue ?? 1080
     let fps = (options["fps"] as? NSNumber)?.intValue ?? 30
     let colorProfile = (options["colorProfile"] as? String) ?? "rec709"
 
     controller.startSession(
-      lens: lens,
+      position: position,
+      mode: mode,
       width: width,
       height: height,
       fps: fps,
@@ -68,6 +92,17 @@ public final class CineCameraModule: RCTEventEmitter {
         "ok": ok,
         "error": (errMsg as Any?) ?? NSNull(),
       ])
+    }
+  }
+
+  @objc
+  public func setCaptureMode(
+    _ mode: String,
+    resolver resolve: @escaping RCTPromiseResolveBlock,
+    rejecter reject: @escaping RCTPromiseRejectBlock
+  ) {
+    controller.setCaptureMode(mode) { ok in
+      resolve(ok)
     }
   }
 
@@ -100,9 +135,11 @@ public final class CineCameraModule: RCTEventEmitter {
     resolve([
       "hardwareLevel": "avfoundation-pro",
       "lenses": caps.lenses,
+      "zoomPresets": caps.zoomPresets,
+      "hasFrontCamera": caps.hasFrontCamera,
       "isoRange": [caps.minISO, caps.maxISO],
       "shutterRange": [24, 8000],
-      "zoomRange": [caps.minZoom, caps.maxZoom],
+      "zoomRange": [caps.minDisplayZoom, caps.maxDisplayZoom],
       "fpsOptions": caps.fpsOptions,
       "resolutions": [
         ["width": 1280, "height": 720, "label": "720p HD"],
@@ -138,10 +175,11 @@ public final class CineCameraModule: RCTEventEmitter {
   public func focusAtPoint(
     _ x: Double,
     y: Double,
+    lock: Bool,
     resolver resolve: @escaping RCTPromiseResolveBlock,
     rejecter reject: @escaping RCTPromiseRejectBlock
   ) {
-    controller.focusAtPoint(x: x, y: y) { ok in
+    controller.focusAtPoint(x: x, y: y, lock: lock) { ok in
       resolve(ok)
     }
   }
@@ -149,10 +187,11 @@ public final class CineCameraModule: RCTEventEmitter {
   @objc
   public func setZoom(
     _ factor: Double,
+    animated: Bool,
     resolver resolve: @escaping RCTPromiseResolveBlock,
     rejecter reject: @escaping RCTPromiseRejectBlock
   ) {
-    controller.setZoom(factor) { applied in
+    controller.setZoom(factor, animated: animated) { applied in
       resolve(applied)
     }
   }
@@ -180,10 +219,11 @@ public final class CineCameraModule: RCTEventEmitter {
   @objc
   public func captureZslPhoto(
     _ applyBeauty: Bool,
+    includeBase64: Bool,
     resolver resolve: @escaping RCTPromiseResolveBlock,
     rejecter reject: @escaping RCTPromiseRejectBlock
   ) {
-    controller.captureStillPhoto(applyBeauty: applyBeauty) { result in
+    controller.captureStillPhoto(applyBeauty: applyBeauty, includeBase64: includeBase64) { result in
       resolve(result ?? NSNull())
     }
   }
@@ -223,6 +263,20 @@ public final class CineCameraModule: RCTEventEmitter {
     rejecter reject: @escaping RCTPromiseRejectBlock
   ) {
     resolve(controller.getRecordedClips())
+  }
+
+  @objc
+  public func getClipThumbnail(
+    _ filePath: String,
+    resolver resolve: @escaping RCTPromiseResolveBlock,
+    rejecter reject: @escaping RCTPromiseRejectBlock
+  ) {
+    DispatchQueue.global(qos: .utility).async {
+      let uri = self.controller.getClipThumbnail(filePath: filePath)
+      DispatchQueue.main.async {
+        resolve(uri ?? NSNull())
+      }
+    }
   }
 
   @objc

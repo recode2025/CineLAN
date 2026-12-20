@@ -12,14 +12,26 @@ class CineCameraPreviewView(context: Context) : TextureView(context), TextureVie
         surfaceTextureListener = this
     }
 
-    override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
-        CineCamera2Controller.getInstance(context).attachPreviewTexture(surface)
+    private fun applyTransform(viewW: Int, viewH: Int) {
+        val ctrl = CineCamera2Controller.getInstance(context)
+        val matrix = ctrl.computeCenterCropTransform(viewW, viewH, ctrl.getCurrentPreviewBufferSize())
+        setTransform(matrix)
     }
 
-    override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) {}
+    override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
+        CineCamera2Controller.getInstance(context).attachPreviewTexture(surface, width, height) { _ ->
+            applyTransform(getWidth(), getHeight())
+        }
+        applyTransform(width, height)
+    }
+
+    override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) {
+        CineCamera2Controller.getInstance(context).updatePreviewViewSize(width, height)
+        applyTransform(width, height)
+    }
 
     override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
-        CineCamera2Controller.getInstance(context).attachPreviewTexture(null)
+        CineCamera2Controller.getInstance(context).attachPreviewTexture(null, 0, 0)
         return true
     }
 
@@ -35,6 +47,6 @@ class CineCameraPreviewManager : SimpleViewManager<CineCameraPreviewView>() {
 
     @ReactProp(name = "resizeMode")
     fun setResizeMode(view: CineCameraPreviewView, mode: String?) {
-        // Default TextureView fills bounds cleanly
+        // Aspect-fill transform matrix is always applied in CineCameraPreviewView
     }
 }

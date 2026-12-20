@@ -3,6 +3,7 @@ import type {
   CameraCapabilities,
   CameraDeviceInfo,
   CameraSettings,
+  CompositeLayoutPreset,
   DevicePlatform,
   DeviceRole,
   DeviceTelemetry,
@@ -147,6 +148,83 @@ export interface DirectorSyncProfileMessage {
   colorProfile: 'rec709';
 }
 
+/**
+ * Remote-control actions a Mobile Director (role = 'director') can send to the Desktop hub.
+ * The Desktop director engine is the single source of truth: it executes the action, drives
+ * Tally / PGM / recording, and then re-broadcasts `director:state` to every mobile director.
+ */
+export type DirectorCommandAction =
+  | 'set-preview'
+  | 'cut'
+  | 'auto'
+  | 'cut-to'
+  | 'set-mode'
+  | 'set-composite'
+  | 'record-start'
+  | 'record-stop'
+  | 'capture-photo'
+  | 'sync-profile';
+
+export interface DirectorCommandMessage {
+  type: 'director:command';
+  fromId: string;
+  action: DirectorCommandAction;
+  /** Target source for set-preview / cut-to / capture-photo */
+  deviceId?: string;
+  /** Target recording mode for set-mode */
+  mode?: RecordingMode;
+  /** Target multiview composite layout for set-composite */
+  compositePreset?: CompositeLayoutPreset;
+}
+
+export interface DirectorSourceSummary {
+  id: string;
+  name: string;
+  /** phone = remote CineLAN app/web camera, local = desktop webcam, screen = desktop capture, demo = standby slate */
+  kind: 'phone' | 'local' | 'screen' | 'demo';
+  tally: TallyState;
+  hasLiveVideo: boolean;
+  isLocalRecording: boolean;
+}
+
+export interface DirectorMultiviewLayout {
+  cols: number;
+  rows: number;
+  /** Row-major source IDs rendered into each multiview tile (may be shorter than cols*rows) */
+  slotIds: string[];
+}
+
+/** Authoritative live switcher state broadcast from the Desktop hub to every Mobile Director. */
+export interface DirectorStateMessage {
+  type: 'director:state';
+  directorId: string;
+  directorName: string;
+  programId: string;
+  previewId: string;
+  recordingMode: RecordingMode;
+  compositePreset: CompositeLayoutPreset;
+  isRecording: boolean;
+  /** Desktop clock timestamp (ms) when recording started; 0 when idle */
+  recordingStartedAtMs: number;
+  masterProfileLabel: string;
+  sources: DirectorSourceSummary[];
+  multiview: DirectorMultiviewLayout;
+  /** WebRTC MediaStream IDs of the live monitor feeds sent to mobile directors */
+  monitor: {
+    programStreamId: string | null;
+    multiviewStreamId: string | null;
+  };
+  statusMessage: string;
+}
+
+/** Mobile Director asks the Desktop hub to start sending live PGM + Multiview monitor video. */
+export interface MonitorRequestMessage {
+  type: 'monitor:request';
+  fromId: string;
+  wantProgram: boolean;
+  wantMultiview: boolean;
+}
+
 export type CineMessage =
   | HelloMessage
   | WelcomeMessage
@@ -163,7 +241,10 @@ export type CineMessage =
   | CapturePhotoResultMessage
   | RecordCommandMessage
   | RecordAckMessage
-  | DirectorSyncProfileMessage;
+  | DirectorSyncProfileMessage
+  | DirectorCommandMessage
+  | DirectorStateMessage
+  | MonitorRequestMessage;
 
 export function parseCineMessage(raw: string): CineMessage | null {
   try {

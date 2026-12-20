@@ -67,6 +67,7 @@ export interface CineLanBridgeApi {
   listDevices: () => Promise<CameraDeviceInfo[]>;
   sendToDevice: (deviceId: string, msg: CineMessage) => Promise<boolean>;
   broadcast: (msg: CineMessage) => Promise<boolean>;
+  broadcastToDirectors: (msg: CineMessage) => Promise<boolean>;
   listScreenSources: () => Promise<ScreenSourceItem[]>;
   startRecordingTrack: (params: {
     trackId: string;

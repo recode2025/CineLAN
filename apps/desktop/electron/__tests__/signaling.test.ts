@@ -135,4 +135,105 @@ describe('CineLanSignalingServer & Recorder', () => {
     expect(certText).toContain('IP Address:127.0.0.1');
     expect(certText).toContain('DNS:localhost');
   });
+
+  it('relays mobile director commands to cameras, forwards hub commands, and targets director broadcasts', async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cinelan-dir-'));
+    const hubSignals: Array<ReturnType<typeof parseCineMessage>> = [];
+
+    server = new CineLanSignalingServer({
+      directorName: 'DirHub',
+      wsPort: 19896,
+      httpsPort: 19897,
+      photoDir: path.join(tmpDir, 'photos'),
+      isoDir: path.join(tmpDir, 'iso'),
+      certDir: path.join(tmpDir, 'certs'),
+      events: {
+        onDevicesChanged: () => {},
+        onSignalForDirector: (msg) => hubSignals.push(msg),
+        onPhotoReceived: () => {},
+        onIsoUploaded: () => {},
+      },
+    });
+    await server.start();
+
+    const camWs = new WebSocket('ws://127.0.0.1:19896/ws');
+    const dirWs = new WebSocket('ws://127.0.0.1:19896/ws');
+    await Promise.all([
+      new Promise<void>((r) => camWs.once('open', () => r())),
+      new Promise<void>((r) => dirWs.once('open', () => r())),
+    ]);
+
+    const camReceived: Array<ReturnType<typeof parseCineMessage>> = [];
+    const dirReceived: Array<ReturnType<typeof parseCineMessage>> = [];
+    camWs.on('message', (d) => camReceived.push(parseCineMessage(d.toString())));
+    dirWs.on('message', (d) => dirReceived.push(parseCineMessage(d.toString())));
+
+    camWs.send(
+      serializeCineMessage({
+        type: 'hello',
+        deviceId: 'cam-1',
+        name: 'CAM 1',
+        model: 'iPhone',
+        platform: 'ios',
+        role: 'camera',
+        sourceKind: 'camera',
+      })
+    );
+    dirWs.send(
+      serializeCineMessage({
+        type: 'hello',
+        deviceId: 'dir-1',
+        name: 'Mobile Director',
+        model: 'iPhone',
+        platform: 'ios',
+        role: 'director',
+        sourceKind: 'camera',
+      })
+    );
+    await new Promise((r) => setTimeout(r, 80));
+
+    // (a) director camera:set-settings is relayed to camera
+    dirWs.send(
+      serializeCineMessage({
+        type: 'camera:set-settings',
+        deviceId: 'cam-1',
+        patch: { iso: 800, autoExposure: false },
+      })
+    );
+    // (b) director:command reaches onSignalForDirector
+    dirWs.send(
+      serializeCineMessage({
+        type: 'director:command',
+        fromId: 'dir-1',
+        action: 'cut',
+      })
+    );
+    // (c) broadcastToRole('director', ...) reaches only director
+    server.broadcastToRole('director', {
+      type: 'director:state',
+      directorId: server.directorId,
+      directorName: 'DirHub',
+      programId: 'cam-1',
+      previewId: 'cam-1',
+      recordingMode: 'switch-pgm',
+      compositePreset: 'single',
+      isRecording: false,
+      recordingStartedAtMs: 0,
+      masterProfileLabel: '1080p30',
+      sources: [],
+      multiview: { cols: 1, rows: 1, slotIds: [] },
+      monitor: { programStreamId: null, multiviewStreamId: null },
+      statusMessage: 'ok',
+    });
+
+    await new Promise((r) => setTimeout(r, 100));
+
+    expect(camReceived.some((m) => m?.type === 'camera:set-settings' && m.patch.iso === 800)).toBe(true);
+    expect(hubSignals.some((m) => m?.type === 'director:command' && m.action === 'cut')).toBe(true);
+    expect(dirReceived.some((m) => m?.type === 'director:state')).toBe(true);
+    expect(camReceived.some((m) => m?.type === 'director:state')).toBe(false);
+
+    camWs.close();
+    dirWs.close();
+  });
 });

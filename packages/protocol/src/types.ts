@@ -149,6 +149,13 @@ export interface CameraCapabilities {
   supportsAppleLog: boolean;
   supportsProRes: boolean;
   supportsZslPhoto: boolean;
+  /**
+   * iPhone-Camera-style display zoom presets that map to real physical lenses on a
+   * virtual multi-camera device, e.g. [0.5, 1, 2, 4] (0.5 = ultra-wide, 1 = main, 4 = telephoto).
+   */
+  zoomPresets?: number[];
+  /** Whether a front-facing camera exists for the flip button */
+  hasFrontCamera?: boolean;
 }
 
 export interface CameraSettings {

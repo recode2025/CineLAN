@@ -14,6 +14,12 @@ import {
   type ThermalState,
 } from '@cinelan/protocol';
 
+export type DevicePhysicalOrientation =
+  | 'portrait'
+  | 'landscapeLeft'
+  | 'landscapeRight'
+  | 'portraitUpsideDown';
+
 export interface PermissionStatus {
   camera: 'granted' | 'denied' | 'not_determined';
   microphone: 'granted' | 'denied' | 'not_determined';
@@ -35,6 +41,11 @@ export interface LiveCameraTelemetry {
   freeStorageGB: number;
   thermalState: ThermalState;
   lens: string;
+  activeLens: string;
+  position: 'back' | 'front';
+  captureMode: 'photo' | 'video';
+  orientation: DevicePhysicalOrientation;
+  afLocked: boolean;
   width: number;
   height: number;
   fps: number;
@@ -61,6 +72,7 @@ export interface CapturedPhotoResult {
 
 export interface ExtendedCameraSettingsPatch
   extends Omit<Partial<CameraSettings>, 'stabilization'> {
+  position?: 'back' | 'front';
   exposureBias?: number;
   whiteBalanceTint?: number;
   stabilization?: 'off' | 'standard' | 'cinematic' | 'cinematic-extended';
@@ -68,23 +80,26 @@ export interface ExtendedCameraSettingsPatch
 }
 
 interface NativeCineCameraSpec {
+  setKeepAwake?(enabled: boolean): Promise<boolean>;
   requestPermissions(): Promise<PermissionStatus>;
   startSession(options: {
-    lens: string;
+    position: 'back' | 'front';
+    mode: 'photo' | 'video';
     width: number;
     height: number;
     fps: number;
     colorProfile: string;
   }): Promise<{ ok: boolean; error?: string | null }>;
+  setCaptureMode(mode: 'photo' | 'video'): Promise<boolean>;
   pauseSessionForWebRtc(): Promise<boolean>;
   resumeSessionAfterWebRtc(): Promise<boolean>;
   probeCapabilities(): Promise<CameraCapabilities>;
   applySettings(settings: ExtendedCameraSettingsPatch): Promise<boolean>;
-  focusAtPoint(x: number, y: number): Promise<boolean>;
-  setZoom(factor: number): Promise<number>;
+  focusAtPoint(x: number, y: number, lock: boolean): Promise<boolean>;
+  setZoom(factor: number, animated: boolean): Promise<number>;
   setQrScanning(enabled: boolean): Promise<boolean>;
   applyBeauty(settings: Partial<BeautySettings>): Promise<boolean>;
-  captureZslPhoto(applyBeauty: boolean): Promise<CapturedPhotoResult | null>;
+  captureZslPhoto(applyBeauty: boolean, includeBase64: boolean): Promise<CapturedPhotoResult | null>;
   startLocalIsoRecording(outputFileName: string): Promise<{
     ok?: boolean;
     filePath: string;
@@ -100,6 +115,7 @@ interface NativeCineCameraSpec {
   }>;
   getLiveTelemetry(): Promise<LiveCameraTelemetry>;
   getRecordedClips(): Promise<RecordedClipItem[]>;
+  getClipThumbnail(filePath: string): Promise<string | null>;
   deleteRecordedClip(filePath: string): Promise<boolean>;
   getDeviceThermalState(): Promise<ThermalState>;
 }
@@ -122,19 +138,27 @@ export const DEFAULT_LIVE_TELEMETRY: LiveCameraTelemetry = {
   freeStorageGB: 0,
   thermalState: 'nominal',
   lens: 'wide',
+  activeLens: 'wide',
+  position: 'back',
+  captureMode: 'video',
+  orientation: 'portrait',
+  afLocked: false,
   width: 1920,
   height: 1080,
   fps: 30,
   colorProfile: 'rec709',
 };
 
-/**
- * Unified TypeScript bridge to the native iOS (AVFoundation + Metal + Photos) and
- * Android (Camera2 + MediaRecorder) cinema camera engines.
- */
 export const CineCameraBridge = {
   isNativeAvailable(): boolean {
     return Boolean(nativeMod);
+  },
+
+  async setKeepAwake(enabled: boolean): Promise<boolean> {
+    if (nativeMod?.setKeepAwake) {
+      return nativeMod.setKeepAwake(enabled);
+    }
+    return false;
   },
 
   async requestPermissions(): Promise<PermissionStatus> {
@@ -166,7 +190,8 @@ export const CineCameraBridge = {
   },
 
   async startSession(options: {
-    lens: string;
+    position: 'back' | 'front';
+    mode: 'photo' | 'video';
     width: number;
     height: number;
     fps: number;
@@ -176,6 +201,13 @@ export const CineCameraBridge = {
       return nativeMod.startSession(options);
     }
     return { ok: false, error: 'Native camera module unavailable' };
+  },
+
+  async setCaptureMode(mode: 'photo' | 'video'): Promise<boolean> {
+    if (nativeMod?.setCaptureMode) {
+      return nativeMod.setCaptureMode(mode);
+    }
+    return true;
   },
 
   async pauseSessionForWebRtc(): Promise<boolean> {
@@ -201,6 +233,8 @@ export const CineCameraBridge = {
       hardwareLevel: Platform.OS === 'ios' ? 'avfoundation-pro' : 'full',
       supportsAppleLog: Platform.OS === 'ios',
       supportsProRes: Platform.OS === 'ios',
+      zoomPresets: [1, 2],
+      hasFrontCamera: true,
     };
   },
 
@@ -230,16 +264,16 @@ export const CineCameraBridge = {
     return true;
   },
 
-  async focusAtPoint(x: number, y: number): Promise<boolean> {
+  async focusAtPoint(x: number, y: number, lock = false): Promise<boolean> {
     if (nativeMod?.focusAtPoint) {
-      return nativeMod.focusAtPoint(x, y);
+      return nativeMod.focusAtPoint(x, y, lock);
     }
     return false;
   },
 
-  async setZoom(factor: number): Promise<number> {
+  async setZoom(factor: number, animated = false): Promise<number> {
     if (nativeMod?.setZoom) {
-      return nativeMod.setZoom(factor);
+      return nativeMod.setZoom(factor, animated);
     }
     return factor;
   },
@@ -253,8 +287,18 @@ export const CineCameraBridge = {
 
   subscribeQrScanned(callback: (value: string) => void): () => void {
     if (!emitter) return () => {};
-    const sub = emitter.addListener('CineCameraQrScanned', (ev: { value?: string }) => {
-      if (ev?.value) callback(ev.value);
+    const sub = emitter.addListener('CineCameraQrScanned', (ev: unknown) => {
+      const val = (ev as { value?: string })?.value;
+      if (val) callback(val);
+    });
+    return () => sub.remove();
+  },
+
+  subscribeOrientationChanged(callback: (o: DevicePhysicalOrientation) => void): () => void {
+    if (!emitter) return () => {};
+    const sub = emitter.addListener('CineCameraOrientationChanged', (ev: unknown) => {
+      const orientation = (ev as { orientation?: DevicePhysicalOrientation })?.orientation;
+      if (orientation) callback(orientation);
     });
     return () => sub.remove();
   },
@@ -292,9 +336,12 @@ export const CineCameraBridge = {
     return true;
   },
 
-  async captureZslPhoto(applyBeauty: boolean): Promise<CapturedPhotoResult | null> {
+  async captureZslPhoto(
+    applyBeauty: boolean,
+    includeBase64 = false
+  ): Promise<CapturedPhotoResult | null> {
     if (nativeMod?.captureZslPhoto) {
-      return nativeMod.captureZslPhoto(applyBeauty);
+      return nativeMod.captureZslPhoto(applyBeauty, includeBase64);
     }
     return null;
   },
@@ -336,6 +383,13 @@ export const CineCameraBridge = {
       return nativeMod.getRecordedClips();
     }
     return [];
+  },
+
+  async getClipThumbnail(filePath: string): Promise<string | null> {
+    if (nativeMod?.getClipThumbnail) {
+      return nativeMod.getClipThumbnail(filePath);
+    }
+    return null;
   },
 
   async deleteRecordedClip(filePath: string): Promise<boolean> {

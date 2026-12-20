@@ -9,6 +9,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
   ) -> Bool {
+    application.isIdleTimerDisabled = true
     return true
   }
 
@@ -37,12 +38,15 @@ class SceneDelegate: RCTDefaultReactNativeFactoryDelegate, UIWindowSceneDelegate
   ) {
     guard let windowScene = scene as? UIWindowScene else { return }
 
+    // Never auto-lock or dim the screen while CineLAN Camera / Director is open
+    UIApplication.shared.isIdleTimerDisabled = true
+
     self.dependencyProvider = RCTAppDependencyProvider()
     let factory = RCTReactNativeFactory(delegate: self)
     self.reactNativeFactory = factory
 
     let win = UIWindow(windowScene: windowScene)
-    win.backgroundColor = UIColor(red: 0.03, green: 0.035, blue: 0.045, alpha: 1.0)
+    win.backgroundColor = UIColor(red: 0.0, green: 0.0, blue: 0.0, alpha: 1.0)
     self.window = win
 
     factory.startReactNative(
@@ -50,6 +54,11 @@ class SceneDelegate: RCTDefaultReactNativeFactoryDelegate, UIWindowSceneDelegate
       in: win,
       connectionOptions: connectionOptions
     )
+  }
+
+  func sceneDidBecomeActive(_ scene: UIScene) {
+    // Re-apply keep-awake after Control Center / interruptions / background return
+    UIApplication.shared.isIdleTimerDisabled = true
   }
 
   override func bundleURL() -> URL? {

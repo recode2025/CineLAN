@@ -2,17 +2,50 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
   Alert,
+  Animated,
+  Image,
   Modal,
+  PanResponder,
   Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
-  useWindowDimensions,
   View,
   type GestureResponderEvent,
 } from 'react-native';
+import Slider from '@react-native-community/slider';
+import {
+  Button,
+  Chip,
+  Surface,
+  Switch,
+  TextInput,
+} from 'react-native-paper';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import {
+  Aperture,
+  Battery,
+  Camera,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Clapperboard,
+  Film,
+  Focus,
+  Grid3X3,
+  Lock,
+  MonitorPlay,
+  QrCode,
+  RefreshCcw,
+  SlidersHorizontal,
+  Sparkles,
+  Trash2,
+  Wifi,
+  X,
+  Zap,
+  ZapOff,
+} from 'lucide-react-native';
 import { RTCView } from 'react-native-webrtc';
 import {
   DEFAULT_BEAUTY_SETTINGS,
@@ -21,15 +54,16 @@ import {
   type BeautyCapabilityDecision,
   type BeautySettings,
   type CameraCapabilities,
-  type CameraLens,
   type CameraSettings,
   type ColorProfile,
   type ResolutionOption,
   type TallyState,
 } from '@cinelan/protocol';
+import { OrientationRotator } from '../components/OrientationRotator';
 import {
   CineCameraBridge,
   DEFAULT_LIVE_TELEMETRY,
+  type DevicePhysicalOrientation,
   type ExtendedCameraSettingsPatch,
   type LiveCameraTelemetry,
   type RecordedClipItem,
@@ -37,48 +71,45 @@ import {
 import { CineCameraPreview } from '../native/CineCameraPreview';
 import { CineLanMobileClient } from '../services/LanClient';
 import { MobileWebRtcPublisher } from '../services/WebRtcPublisher';
+import { COLORS } from '../theme';
 
+type CaptureMode = 'photo' | 'video';
 type ActiveDial = null | 'fps' | 'shutter' | 'iso' | 'wb' | 'ev' | 'res';
 type GuideMode = 'off' | 'thirds' | 'scope239' | 'crosshair' | 'vertical916';
-type DrawerTab = null | 'beauty' | 'clips' | 'lan';
+type SheetTab = null | 'pro' | 'beauty' | 'clips' | 'lan';
 
 const SHUTTER_PRESETS = [24, 48, 50, 60, 100, 120, 250, 500, 1000, 2000];
-const ISO_PRESETS = [50, 100, 200, 400, 800, 1600, 3200];
-const WB_PRESETS: Array<{ k: number; label: string }> = [
-  { k: 2800, label: '钨丝 2800K' },
-  { k: 3200, label: '暖白 3200K' },
-  { k: 4300, label: '荧光 4300K' },
-  { k: 5600, label: '日光 5600K' },
-  { k: 6500, label: '阴天 6500K' },
-  { k: 7500, label: '阴影 7500K' },
+const WB_PRESETS = [
+  { k: 2800, label: '钨丝' },
+  { k: 3200, label: '暖白' },
+  { k: 4300, label: '荧光' },
+  { k: 5600, label: '日光' },
+  { k: 6500, label: '阴天' },
+  { k: 7500, label: '阴影' },
 ];
-const EV_PRESETS = [-2.0, -1.3, -0.7, 0.0, 0.7, 1.3, 2.0];
-const ZOOM_PRESETS = [1.0, 2.0, 3.0, 5.0];
-const GUIDE_ORDER: GuideMode[] = ['off', 'thirds', 'scope239', 'crosshair', 'vertical916'];
-const GUIDE_LABELS: Record<GuideMode, string> = {
-  off: '参考线关',
-  thirds: '3×3 三分',
-  scope239: '2.39:1',
-  crosshair: '安全框',
-  vertical916: '9:16 竖屏',
-};
-
-const LENS_LABELS: Record<CameraLens, string> = {
-  'ultra-wide': '0.5x',
-  wide: '1x',
-  telephoto: '3x',
+const GUIDE_OPTIONS: Array<{ id: GuideMode; label: string }> = [
+  { id: 'off', label: '关闭' },
+  { id: 'thirds', label: '三分线' },
+  { id: 'scope239', label: '2.39:1' },
+  { id: 'crosshair', label: '安全框' },
+  { id: 'vertical916', label: '9:16' },
+];
+const LENS_ZH: Record<string, string> = {
+  'ultra-wide': '超广角',
+  wide: '广角主摄',
+  telephoto: '长焦',
   front: '前置',
 };
 
 function formatTimecode(ms: number, fps: number): string {
   const safeFps = Math.max(24, fps);
-  const totalSeconds = Math.floor(ms / 1000);
-  const hours = Math.floor(totalSeconds / 3600);
-  const minutes = Math.floor((totalSeconds % 3600) / 60);
-  const seconds = totalSeconds % 60;
-  const frames = Math.floor(((ms % 1000) / 1000) * safeFps) % safeFps;
+  const totalSec = Math.floor(ms / 1000);
+  const h = Math.floor(totalSec / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  const s = totalSec % 60;
+  const f = Math.floor(((ms % 1000) / 1000) * safeFps) % safeFps;
   const pad = (n: number) => String(n).padStart(2, '0');
-  return `${pad(hours)}:${pad(minutes)}:${pad(seconds)}:${pad(frames)}`;
+  return `${pad(h)}:${pad(m)}:${pad(s)}:${pad(f)}`;
 }
 
 function formatBytes(bytes: number): string {
@@ -87,23 +118,21 @@ function formatBytes(bytes: number): string {
   return `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }
 
+function formatPreset(p: number): string {
+  return Number.isInteger(p) ? String(p) : p.toFixed(1);
+}
+
 function parseDirectorQr(raw: string): { wsUrl: string; token?: string } | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
-
-  // 1. JSON payload from CineLAN Desktop ConnectModal
   if (trimmed.startsWith('{')) {
     try {
       const obj = JSON.parse(trimmed) as { wsUrl?: string; token?: string };
-      if (obj.wsUrl && obj.wsUrl.startsWith('ws')) {
-        return { wsUrl: obj.wsUrl, token: obj.token };
-      }
+      if (obj.wsUrl && obj.wsUrl.startsWith('ws')) return { wsUrl: obj.wsUrl, token: obj.token };
     } catch {
       // fall through
     }
   }
-
-  // 2. Direct ws:// or wss:// URL
   if (trimmed.startsWith('ws://') || trimmed.startsWith('wss://')) {
     const tokenMatch = trimmed.match(/[?&]token=([^&]+)/i);
     return {
@@ -111,54 +140,61 @@ function parseDirectorQr(raw: string): { wsUrl: string; token?: string } | null 
       token: tokenMatch ? decodeURIComponent(tokenMatch[1]) : undefined,
     };
   }
-
-  // 3. Companion https://<ip>:9877/cam?token=... -> derive ws://<ip>:9876/ws
-  const httpMatch = trimmed.match(/^https?:\/\/([^/:?#]+)(?::(\d+))?/i);
+  const httpMatch = trimmed.match(/^https?:\/\/([^/:?#]+)/i);
   if (httpMatch) {
-    const host = httpMatch[1];
     const tokenMatch = trimmed.match(/[?&]token=([^&]+)/i);
     return {
-      wsUrl: `ws://${host}:9876/ws`,
+      wsUrl: `ws://${httpMatch[1]}:9876/ws`,
       token: tokenMatch ? decodeURIComponent(tokenMatch[1]) : undefined,
     };
   }
-
   return null;
+}
+
+function touchDistance(e: GestureResponderEvent): number {
+  const t = e.nativeEvent.touches;
+  if (!t || t.length < 2) return 0;
+  const dx = t[0].pageX - t[1].pageX;
+  const dy = t[0].pageY - t[1].pageY;
+  return Math.sqrt(dx * dx + dy * dy);
 }
 
 export const CameraScreen: React.FC<{ onSwitchToDirector: () => void }> = ({
   onSwitchToDirector,
 }) => {
-  const { width: winW, height: winH } = useWindowDimensions();
-  const isLandscape = winW > winH;
+  const insets = useSafeAreaInsets();
 
-  // Hardware & permission states
+  // Hardware & camera state
   const [permissionState, setPermissionState] = useState<'checking' | 'granted' | 'denied'>('checking');
   const [sessionError, setSessionError] = useState<string | null>(null);
+  const [captureMode, setCaptureMode] = useState<CaptureMode>('video');
+  const [position, setPosition] = useState<'back' | 'front'>('back');
   const [capabilities, setCapabilities] = useState<CameraCapabilities>(DEFAULT_CAMERA_CAPABILITIES);
   const [settings, setSettings] = useState<CameraSettings>(DEFAULT_CAMERA_SETTINGS);
   const [exposureBias, setExposureBias] = useState<number>(0);
-  const [wbTint, setWbTint] = useState<number>(0);
   const [codec, setCodec] = useState<'h264' | 'hevc'>('h264');
   const [beauty, setBeauty] = useState<BeautySettings>(DEFAULT_BEAUTY_SETTINGS);
   const [tierDecision, setTierDecision] = useState<BeautyCapabilityDecision | null>(null);
   const [telemetry, setTelemetry] = useState<LiveCameraTelemetry>(DEFAULT_LIVE_TELEMETRY);
+  const [orientation, setOrientation] = useState<DevicePhysicalOrientation>('portrait');
 
-  // Blackmagic HUD interaction state
+  // UI state
+  const [showProBar, setShowProBar] = useState<boolean>(true);
   const [activeDial, setActiveDial] = useState<ActiveDial>(null);
-  const [drawerTab, setDrawerTab] = useState<DrawerTab>(null);
+  const [sheetTab, setSheetTab] = useState<SheetTab>(null);
   const [guideMode, setGuideMode] = useState<GuideMode>('thirds');
-  const [showMfBar, setShowMfBar] = useState<boolean>(false);
   const [qrScanMode, setQrScanMode] = useState<boolean>(false);
-  const [focusReticle, setFocusReticle] = useState<{ x: number; y: number } | null>(null);
+  const [focusReticle, setFocusReticle] = useState<{ x: number; y: number; locked: boolean } | null>(null);
+  const [pinchZoomBadge, setPinchZoomBadge] = useState<number | null>(null);
   const [shutterFlash, setShutterFlash] = useState<boolean>(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [clips, setClips] = useState<RecordedClipItem[]>([]);
+  const [thumbMap, setThumbMap] = useState<Record<string, string>>({});
 
-  // LAN Director & WebRTC state
+  // LAN Director & WebRTC
   const [wsUrl, setWsUrl] = useState('ws://192.168.1.100:9876/ws');
   const [lanToken, setLanToken] = useState('');
-  const [camName, setCamName] = useState(Platform.OS === 'ios' ? 'iPhone A-Cam' : 'Android A-Cam');
+  const [camName, setCamName] = useState(Platform.OS === 'ios' ? 'iPhone 机位' : 'Android 机位');
   const [lanStatus, setLanStatus] = useState<'disconnected' | 'connecting' | 'connected'>('disconnected');
   const [tally, setTally] = useState<TallyState>('off');
   const [rttMs, setRttMs] = useState<number>(0);
@@ -166,42 +202,62 @@ export const CameraScreen: React.FC<{ onSwitchToDirector: () => void }> = ({
   const [recElapsedMs, setRecElapsedMs] = useState<number>(0);
   const [webrtcStreamUrl, setWebrtcStreamUrl] = useState<string | null>(null);
 
+  // Refs for gesture handlers & signaling callbacks
   const clientRef = useRef<CineLanMobileClient | null>(null);
   const publisherRef = useRef<MobileWebRtcPublisher>(new MobileWebRtcPublisher());
   const settingsRef = useRef<CameraSettings>(settings);
   const beautyRef = useRef<BeautySettings>(beauty);
+  const capsRef = useRef<CameraCapabilities>(capabilities);
+  const telemetryRef = useRef<LiveCameraTelemetry>(telemetry);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reticleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const zoomBadgeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const recStartLocalRef = useRef<number>(0);
-  const viewfinderSizeRef = useRef<{ w: number; h: number }>({ w: winW, h: winH });
+  const viewfinderSizeRef = useRef<{ w: number; h: number }>({ w: 390, h: 700 });
+  const pinchStartDistRef = useRef<number>(0);
+  const pinchStartZoomRef = useRef<number>(1.0);
+  const lastZoomPushRef = useRef<number>(0);
+  const isPinchingRef = useRef<boolean>(false);
+  const tapStartPosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const didLongPressRef = useRef<boolean>(false);
+  const shutterScale = useRef(new Animated.Value(1)).current;
 
   settingsRef.current = settings;
   beautyRef.current = beauty;
+  capsRef.current = capabilities;
+  telemetryRef.current = telemetry;
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = setTimeout(() => setToastMsg(null), 2600);
+    toastTimerRef.current = setTimeout(() => setToastMsg(null), 2400);
   }, []);
 
   const refreshClips = useCallback(async () => {
     const list = await CineCameraBridge.getRecordedClips();
     setClips(list);
+    // Load thumbnails for latest 12 clips
+    const top = list.slice(0, 12);
+    const updates: Record<string, string> = {};
+    await Promise.all(
+      top.map(async (c) => {
+        const uri = await CineCameraBridge.getClipThumbnail(c.filePath);
+        if (uri) updates[c.filePath] = uri;
+      })
+    );
+    if (Object.keys(updates).length > 0) {
+      setThumbMap((prev) => ({ ...prev, ...updates }));
+    }
   }, []);
 
-  const applyCameraPatch = useCallback(
-    (patch: ExtendedCameraSettingsPatch) => {
-      setSettings((prev) => ({
-        ...prev,
-        ...(patch as Partial<CameraSettings>),
-      }));
-      if (typeof patch.exposureBias === 'number') setExposureBias(patch.exposureBias);
-      if (typeof patch.whiteBalanceTint === 'number') setWbTint(patch.whiteBalanceTint);
-      if (patch.codec) setCodec(patch.codec);
-      void CineCameraBridge.applySettings(patch);
-    },
-    []
-  );
+  const applyCameraPatch = useCallback((patch: ExtendedCameraSettingsPatch) => {
+    setSettings((prev) => ({ ...prev, ...(patch as Partial<CameraSettings>) }));
+    if (typeof patch.position === 'string') setPosition(patch.position);
+    if (typeof patch.exposureBias === 'number') setExposureBias(patch.exposureBias);
+    if (patch.codec) setCodec(patch.codec);
+    void CineCameraBridge.applySettings(patch);
+  }, []);
 
   const applyBeautyPatch = useCallback((patch: Partial<BeautySettings>) => {
     setBeauty((prev) => {
@@ -214,26 +270,28 @@ export const CameraScreen: React.FC<{ onSwitchToDirector: () => void }> = ({
   const bootstrapCamera = useCallback(async () => {
     setPermissionState('checking');
     setSessionError(null);
+    void CineCameraBridge.setKeepAwake(true);
+
     const perms = await CineCameraBridge.requestPermissions();
     if (perms.camera !== 'granted') {
       setPermissionState('denied');
-      setSessionError('需要相机权限才能启用取景器与拍摄功能');
+      setSessionError('需要相机权限以启用实时取景、手动曝光控制与高清拍摄');
       return;
     }
     setPermissionState('granted');
 
     const res = await CineCameraBridge.startSession({
-      lens: settingsRef.current.lens,
+      position: 'back',
+      mode: 'video',
       width: settingsRef.current.resolution.width,
       height: settingsRef.current.resolution.height,
       fps: settingsRef.current.fps,
       colorProfile: settingsRef.current.colorProfile,
     });
     if (!res.ok) {
-      setSessionError(res.error || '相机硬件启动失败');
+      setSessionError(res.error || '相机启动失败');
       return;
     }
-
     const [caps, tier] = await Promise.all([
       CineCameraBridge.probeCapabilities(),
       CineCameraBridge.evaluateDeviceBeautyTier(),
@@ -243,19 +301,23 @@ export const CameraScreen: React.FC<{ onSwitchToDirector: () => void }> = ({
     void refreshClips();
   }, [refreshClips]);
 
-  // Boot native camera hardware on mount
   useEffect(() => {
     void bootstrapCamera();
+    const unsubOrient = CineCameraBridge.subscribeOrientationChanged((o) => {
+      setOrientation(o);
+    });
     return () => {
+      unsubOrient();
       void CineCameraBridge.setQrScanning(false);
     };
   }, [bootstrapCamera]);
 
-  // Live hardware telemetry polling (250ms for smooth audio VU & live ISO/shutter/timecode)
+  // Poll hardware telemetry (250ms for smooth audio VU & live ISO/shutter/activeLens)
   useEffect(() => {
     const timer = setInterval(() => {
       void CineCameraBridge.getLiveTelemetry().then((t) => {
         setTelemetry(t);
+        if (t.orientation) setOrientation(t.orientation);
         if (t.isRecording) {
           setIsRecording(true);
           setRecElapsedMs(t.recordingDurationMs);
@@ -265,24 +327,21 @@ export const CameraScreen: React.FC<{ onSwitchToDirector: () => void }> = ({
     return () => clearInterval(timer);
   }, []);
 
-  // Local high-frequency timecode ticker while recording
+  // High-frequency timecode ticker while recording
   useEffect(() => {
     if (!isRecording) {
       setRecElapsedMs(0);
       return;
     }
-    if (!recStartLocalRef.current) {
-      recStartLocalRef.current = Date.now();
-    }
+    if (!recStartLocalRef.current) recStartLocalRef.current = Date.now();
     const timer = setInterval(() => {
       setRecElapsedMs(Date.now() - recStartLocalRef.current);
     }, 80);
     return () => clearInterval(timer);
   }, [isRecording]);
 
-  // Subscribe to native QR scan & recording finished events
   useEffect(() => {
-    const unsubRec = CineCameraBridge.subscribeRecordingFinished((info) => {
+    const unsub = CineCameraBridge.subscribeRecordingFinished((info) => {
       setIsRecording(false);
       recStartLocalRef.current = 0;
       void refreshClips();
@@ -292,13 +351,11 @@ export const CameraScreen: React.FC<{ onSwitchToDirector: () => void }> = ({
         showToast(
           info.savedToPhotos
             ? `已保存原片至相册 (${formatBytes(info.sizeBytes ?? 0)})`
-            : `已保存至本地素材库 (${info.fileName ?? 'clip.mov'})`
+            : `已保存至素材库 (${info.fileName ?? 'clip.mov'})`
         );
       }
     });
-    return () => {
-      unsubRec();
-    };
+    return () => unsub();
   }, [refreshClips, showToast]);
 
   const stopLanConnection = useCallback(async () => {
@@ -327,33 +384,32 @@ export const CameraScreen: React.FC<{ onSwitchToDirector: () => void }> = ({
         model: Platform.OS === 'ios' ? 'iPhone AVFoundation Pro' : 'Android Camera2 Pro',
         role: 'camera',
         token: effectiveToken.trim() || undefined,
-        capabilities,
+        capabilities: capsRef.current,
         settings: settingsRef.current,
         beauty: beautyRef.current,
       });
-      setDrawerTab(null);
-      showToast(`正在连接导播台 ${cleanUrl}`);
+      setSheetTab(null);
+      showToast(`正在接入导播台…`);
     },
-    [camName, capabilities, lanToken, showToast]
+    [camName, lanToken, showToast]
   );
 
-  // Subscribe QR code scan -> auto parse & connect!
+  // QR scan auto-connect
   useEffect(() => {
     const unsub = CineCameraBridge.subscribeQrScanned((value) => {
       const parsed = parseDirectorQr(value);
       if (!parsed) {
-        showToast('已识别二维码，但不是 CineLAN 导播台地址');
+        showToast('未识别为 CineLAN 二维码');
         return;
       }
       setQrScanMode(false);
       void CineCameraBridge.setQrScanning(false);
-      showToast(`扫码成功，连接 ${parsed.wsUrl}`);
       connectToDirector(parsed.wsUrl, parsed.token ?? '');
     });
     return () => unsub();
   }, [connectToDirector, showToast]);
 
-  // Setup LAN WebSocket client
+  // LAN signaling client setup
   useEffect(() => {
     const deviceId = `${Platform.OS}-${Math.random().toString(36).slice(2, 8)}`;
     const client = new CineLanMobileClient(deviceId, {
@@ -366,15 +422,11 @@ export const CameraScreen: React.FC<{ onSwitchToDirector: () => void }> = ({
         }
       },
       onTallyChange: setTally,
-      onRemoteSettings: (patch) => {
-        applyCameraPatch(patch);
-      },
-      onRemoteBeauty: (patch) => {
-        applyBeautyPatch(patch);
-      },
+      onRemoteSettings: (patch) => applyCameraPatch(patch),
+      onRemoteBeauty: (patch) => applyBeautyPatch(patch),
       onRemoteCapturePhoto: (requestId, applyBeautyFlag) => {
-        void CineCameraBridge.captureZslPhoto(applyBeautyFlag).then((photo) => {
-          if (photo) {
+        void CineCameraBridge.captureZslPhoto(applyBeautyFlag, true).then((photo) => {
+          if (photo && photo.base64Jpeg) {
             client.send({
               type: 'camera:photo-result',
               requestId,
@@ -393,24 +445,22 @@ export const CameraScreen: React.FC<{ onSwitchToDirector: () => void }> = ({
         if (cmd.action === 'start') {
           const delay = Math.max(0, scheduledLocalStartMs - Date.now());
           setTimeout(() => {
-            void CineCameraBridge.startLocalIsoRecording(`${cmd.takeName}_${deviceId}`).then(
-              (res) => {
-                if (res.ok !== false) {
-                  recStartLocalRef.current = Date.now();
-                  setIsRecording(true);
-                }
-                client.send({
-                  type: 'record:ack',
-                  deviceId,
-                  sessionId: cmd.sessionId,
-                  action: 'start',
-                  ok: res.ok !== false,
-                  actualStartMs: Date.now(),
-                  filePath: res.filePath,
-                  error: res.error,
-                });
+            void CineCameraBridge.startLocalIsoRecording(`${cmd.takeName}_${deviceId}`).then((res) => {
+              if (res.ok !== false) {
+                recStartLocalRef.current = Date.now();
+                setIsRecording(true);
               }
-            );
+              client.send({
+                type: 'record:ack',
+                deviceId,
+                sessionId: cmd.sessionId,
+                action: 'start',
+                ok: res.ok !== false,
+                actualStartMs: Date.now(),
+                filePath: res.filePath,
+                error: res.error,
+              });
+            });
           }, delay);
         } else {
           void CineCameraBridge.stopLocalIsoRecording().then((info) => {
@@ -431,7 +481,6 @@ export const CameraScreen: React.FC<{ onSwitchToDirector: () => void }> = ({
       onDeviceListUpdate: () => {},
       onLatencyUpdate: (rtt) => setRttMs(rtt),
       onWelcome: (directorId) => {
-        // Yield native AVCaptureSession cleanly to WebRTC publisher so stream never conflicts
         void (async () => {
           try {
             await CineCameraBridge.pauseSessionForWebRtc();
@@ -446,52 +495,186 @@ export const CameraScreen: React.FC<{ onSwitchToDirector: () => void }> = ({
             });
             const url = (stream as unknown as { toURL?: () => string }).toURL?.() ?? null;
             setWebrtcStreamUrl(url);
-            showToast('已接入桌面导播台并开始低延迟推流');
+            showToast('已接入桌面导播台，正在低延迟推流');
           } catch {
-            showToast('WebRTC 推流初始化失败，已恢复本地取景');
+            showToast('推流失败，已恢复本地相机取景');
             await CineCameraBridge.resumeSessionAfterWebRtc();
           }
         })();
       },
-      onWebRtcAnswer: (sdp) => {
-        void publisherRef.current.handleAnswer(sdp);
-      },
-      onWebRtcIce: (candidate) => {
-        void publisherRef.current.handleIceCandidate(candidate);
-      },
+      onWebRtcAnswer: (sdp) => void publisherRef.current.handleAnswer(sdp),
+      onWebRtcIce: (candidate) => void publisherRef.current.handleIceCandidate(candidate),
     });
     clientRef.current = client;
-
     return () => {
       publisherRef.current.stop();
       client.disconnect();
     };
   }, [applyBeautyPatch, applyCameraPatch, refreshClips, showToast]);
 
-  // Tap-to-focus & exposure metering on live viewfinder
-  const handleViewfinderPress = (e: GestureResponderEvent) => {
-    if (activeDial) {
-      setActiveDial(null);
-      return;
-    }
-    const { locationX, locationY } = e.nativeEvent;
+  const showFocusAt = useCallback((lx: number, ly: number, lock: boolean) => {
     const { w, h } = viewfinderSizeRef.current;
     if (w <= 0 || h <= 0) return;
-
-    const normX = Math.max(0, Math.min(1, locationX / w));
-    const normY = Math.max(0, Math.min(1, locationY / h));
-    setFocusReticle({ x: locationX, y: locationY });
+    const nx = Math.max(0, Math.min(1, lx / w));
+    const ny = Math.max(0, Math.min(1, ly / h));
+    setFocusReticle({ x: lx, y: ly, locked: lock });
     if (reticleTimerRef.current) clearTimeout(reticleTimerRef.current);
-    reticleTimerRef.current = setTimeout(() => setFocusReticle(null), 1600);
-
+    reticleTimerRef.current = setTimeout(() => setFocusReticle(null), lock ? 2600 : 1500);
     setSettings((prev) => ({ ...prev, autoFocus: true }));
-    void CineCameraBridge.focusAtPoint(normX, normY);
+    void CineCameraBridge.focusAtPoint(nx, ny, lock);
+    if (lock) showToast('AE/AF 自动曝光对焦已锁定');
+  }, [showToast]);
+
+  const showTransientZoomBadge = useCallback((z: number) => {
+    setPinchZoomBadge(z);
+    if (zoomBadgeTimerRef.current) clearTimeout(zoomBadgeTimerRef.current);
+    zoomBadgeTimerRef.current = setTimeout(() => setPinchZoomBadge(null), 1100);
+  }, []);
+
+  // Native two-finger pinch-to-zoom + single-tap focus + long-press AE/AF lock!
+  const panResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => true,
+        onMoveShouldSetPanResponder: () => true,
+        onPanResponderGrant: (evt) => {
+          didLongPressRef.current = false;
+          if (evt.nativeEvent.touches.length >= 2) {
+            isPinchingRef.current = true;
+            pinchStartDistRef.current = touchDistance(evt);
+            pinchStartZoomRef.current = telemetryRef.current.zoom || 1.0;
+            if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
+            return;
+          }
+          isPinchingRef.current = false;
+          const { locationX, locationY } = evt.nativeEvent;
+          tapStartPosRef.current = { x: locationX, y: locationY };
+          if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
+          longPressTimerRef.current = setTimeout(() => {
+            if (!isPinchingRef.current) {
+              didLongPressRef.current = true;
+              showFocusAt(locationX, locationY, true);
+            }
+          }, 480);
+        },
+        onPanResponderMove: (evt) => {
+          if (evt.nativeEvent.touches.length >= 2) {
+            if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
+            if (!isPinchingRef.current) {
+              isPinchingRef.current = true;
+              pinchStartDistRef.current = touchDistance(evt);
+              pinchStartZoomRef.current = telemetryRef.current.zoom || 1.0;
+              return;
+            }
+            const curDist = touchDistance(evt);
+            if (pinchStartDistRef.current > 10 && curDist > 10) {
+              const [minZ, maxZ] = capsRef.current.zoomRange;
+              const raw = pinchStartZoomRef.current * (curDist / pinchStartDistRef.current);
+              const clamped = Math.max(minZ, Math.min(maxZ, raw));
+              showTransientZoomBadge(clamped);
+              const now = Date.now();
+              if (now - lastZoomPushRef.current >= 22) {
+                lastZoomPushRef.current = now;
+                void CineCameraBridge.setZoom(clamped, false);
+                setSettings((prev) => ({ ...prev, zoom: clamped }));
+              }
+            }
+          } else {
+            const dx = Math.abs(evt.nativeEvent.locationX - tapStartPosRef.current.x);
+            const dy = Math.abs(evt.nativeEvent.locationY - tapStartPosRef.current.y);
+            if (dx > 12 || dy > 12) {
+              if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
+            }
+          }
+        },
+        onPanResponderRelease: (evt) => {
+          if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
+          if (isPinchingRef.current) {
+            isPinchingRef.current = false;
+            return;
+          }
+          if (didLongPressRef.current) return;
+          if (activeDial) {
+            setActiveDial(null);
+            return;
+          }
+          const dx = Math.abs(evt.nativeEvent.locationX - tapStartPosRef.current.x);
+          const dy = Math.abs(evt.nativeEvent.locationY - tapStartPosRef.current.y);
+          if (dx < 14 && dy < 14) {
+            showFocusAt(tapStartPosRef.current.x, tapStartPosRef.current.y, false);
+          }
+        },
+        onPanResponderTerminate: () => {
+          if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
+          isPinchingRef.current = false;
+        },
+      }),
+    [activeDial, showFocusAt, showTransientZoomBadge]
+  );
+
+  const switchMode = async (next: CaptureMode) => {
+    if (next === captureMode) return;
+    if (isRecording) {
+      showToast('录制中无法切换模式');
+      return;
+    }
+    setCaptureMode(next);
+    setActiveDial(null);
+    await CineCameraBridge.setCaptureMode(next);
   };
 
-  // Start / Stop real native recording
-  const handleToggleRecord = async () => {
+  const handleFlipCamera = () => {
+    if (isRecording) {
+      showToast('录制中无法翻转摄像头');
+      return;
+    }
+    const nextPos = position === 'back' ? 'front' : 'back';
+    setPosition(nextPos);
+    setSettings((prev) => ({
+      ...prev,
+      position: nextPos,
+      lens: nextPos === 'front' ? 'front' : 'wide',
+      zoom: 1.0,
+    }));
+    void CineCameraBridge.applySettings({ position: nextPos, zoom: 1.0 });
+  };
+
+  const handleSelectZoomPreset = (preset: number) => {
+    void CineCameraBridge.setZoom(preset, true);
+    setSettings((prev) => ({ ...prev, zoom: preset }));
+    showTransientZoomBadge(preset);
+  };
+
+  const handleShutterPress = async () => {
+    Animated.sequence([
+      Animated.timing(shutterScale, { toValue: 0.88, duration: 75, useNativeDriver: true }),
+      Animated.timing(shutterScale, { toValue: 1, duration: 90, useNativeDriver: true }),
+    ]).start();
+
+    if (captureMode === 'photo') {
+      if (webrtcStreamUrl) {
+        showToast('推流模式下请从电脑端触发抓拍');
+        return;
+      }
+      setShutterFlash(true);
+      setTimeout(() => setShutterFlash(false), 110);
+      const photo = await CineCameraBridge.captureZslPhoto(beauty.enabled, false);
+      if (!photo) {
+        showToast('拍照失败，请确认相机就绪');
+        return;
+      }
+      void refreshClips();
+      showToast(
+        photo.savedToPhotos
+          ? `已保存 ${photo.width}×${photo.height} 至相册${beauty.enabled ? ' · 美颜' : ''}`
+          : `已保存 ${photo.fileName ?? 'photo.jpg'}`
+      );
+      return;
+    }
+
+    // Video mode REC toggle
     if (webrtcStreamUrl) {
-      showToast('当前正在向导播台推流，请在电脑端导播台点击录制或先断开推流');
+      showToast('当前推流中，请在电脑端导播台控制录制');
       return;
     }
     if (isRecording) {
@@ -499,11 +682,8 @@ export const CameraScreen: React.FC<{ onSwitchToDirector: () => void }> = ({
       setIsRecording(false);
       recStartLocalRef.current = 0;
       void refreshClips();
-      if (res.error) {
-        showToast(`停止录制提示: ${res.error}`);
-      } else {
-        showToast(res.savedToPhotos ? '视频已保存到系统相册与素材库' : '视频已保存到素材库');
-      }
+      if (res.error) showToast(`停止录制提示: ${res.error}`);
+      else showToast(res.savedToPhotos ? '视频已保存至系统相册' : '视频已保存至素材库');
       return;
     }
     const stamp = new Date().toISOString().replace(/[-:T.Z]/g, '').slice(0, 14);
@@ -516,43 +696,13 @@ export const CameraScreen: React.FC<{ onSwitchToDirector: () => void }> = ({
     }
   };
 
-  // Capture real full-res photo (with Metal beauty when enabled)
-  const handleCapturePhoto = async () => {
-    if (webrtcStreamUrl) {
-      showToast('推流模式下请从电脑导播台触发抓拍');
-      return;
-    }
-    setShutterFlash(true);
-    setTimeout(() => setShutterFlash(false), 120);
-    const photo = await CineCameraBridge.captureZslPhoto(beauty.enabled);
-    if (!photo) {
-      showToast('拍照失败：请确认相机已就绪');
-      return;
-    }
-    void refreshClips();
-    showToast(
-      photo.savedToPhotos
-        ? `已拍 ${photo.width}×${photo.height} 并存入相册${beauty.enabled ? ' (Metal美颜)' : ''}`
-        : `已拍 ${photo.width}×${photo.height} (${photo.fileName ?? 'photo.jpg'})`
-    );
-  };
-
   const handleToggleQrScan = () => {
     const next = !qrScanMode;
     setQrScanMode(next);
-    setDrawerTab(null);
+    setSheetTab(null);
     setActiveDial(null);
     void CineCameraBridge.setQrScanning(next);
-    if (next) {
-      showToast('请将取景框对准电脑导播台的二维码');
-    }
-  };
-
-  const cycleGuideMode = () => {
-    const idx = GUIDE_ORDER.indexOf(guideMode);
-    const next = GUIDE_ORDER[(idx + 1) % GUIDE_ORDER.length];
-    setGuideMode(next);
-    showToast(`构图参考线: ${GUIDE_LABELS[next]}`);
+    if (next) showToast('对准电脑端导播台二维码即可自动配对');
   };
 
   const displayedIso = settings.autoExposure ? telemetry.iso : settings.iso;
@@ -562,34 +712,41 @@ export const CameraScreen: React.FC<{ onSwitchToDirector: () => void }> = ({
   const displayedWb = settings.autoWhiteBalance
     ? telemetry.whiteBalanceKelvin
     : settings.whiteBalanceKelvin;
-  const displayedFocus = settings.autoFocus ? telemetry.lensPosition : settings.focusDistance;
-
-  // Audio VU bar ratio (0..1) from -60dBFS .. 0dBFS
-  const vuRatio = Math.max(0.04, Math.min(1, (telemetry.audioLevelDb + 60) / 60));
-
-  const tallyBorderColor =
-    tally === 'program'
-      ? '#ef4444'
-      : tally === 'preview'
-        ? '#22c55e'
-        : isRecording
-          ? '#dc2626'
-          : 'transparent';
-
-  const availableLenses = useMemo<CameraLens[]>(
-    () => (capabilities.lenses.length ? capabilities.lenses : ['ultra-wide', 'wide', 'telephoto', 'front']),
-    [capabilities.lenses]
+  const displayedZoom = telemetry.zoom || settings.zoom || 1.0;
+  const zoomPresets = useMemo<number[]>(
+    () =>
+      position === 'front'
+        ? [1]
+        : capabilities.zoomPresets && capabilities.zoomPresets.length > 0
+          ? capabilities.zoomPresets
+          : [1, 2],
+    [capabilities.zoomPresets, position]
   );
 
-  const toggleDial = (d: ActiveDial) => {
-    setDrawerTab(null);
-    setActiveDial((prev) => (prev === d ? null : d));
-  };
+  // Determine which preset pill is closest to current zoom
+  const closestPreset = useMemo(() => {
+    let best = zoomPresets[0] ?? 1;
+    let bestDiff = Infinity;
+    for (const p of zoomPresets) {
+      const d = Math.abs(displayedZoom - p);
+      if (d < bestDiff) {
+        bestDiff = d;
+        best = p;
+      }
+    }
+    return best;
+  }, [displayedZoom, zoomPresets]);
+
+  const vuRatio = Math.max(0.03, Math.min(1, (telemetry.audioLevelDb + 60) / 60));
+  const latestClip = clips[0] ?? null;
+  const latestThumb = latestClip ? thumbMap[latestClip.filePath] : null;
+  const tallyBorder =
+    tally === 'program' ? COLORS.red : tally === 'preview' ? COLORS.green : 'transparent';
 
   return (
-    <View style={[styles.root, { borderColor: tallyBorderColor }]}>
-      {/* 1. FULL-BLEED LIVE NATIVE CAMERA VIEWFINDER */}
-      <Pressable
+    <View style={[styles.root, { borderColor: tallyBorder }]}>
+      {/* 1. FULL-BLEED NATIVE VIEWFINDER + PINCH ZOOM + TAP/LONG-PRESS FOCUS */}
+      <View
         style={StyleSheet.absoluteFill}
         onLayout={(e) => {
           viewfinderSizeRef.current = {
@@ -597,824 +754,931 @@ export const CameraScreen: React.FC<{ onSwitchToDirector: () => void }> = ({
             h: e.nativeEvent.layout.height,
           };
         }}
-        onPress={handleViewfinderPress}
+        {...panResponder.panHandlers}
       >
         {webrtcStreamUrl ? (
           <RTCView
             streamURL={webrtcStreamUrl}
             style={StyleSheet.absoluteFill}
             objectFit="cover"
-            mirror={settings.lens === 'front'}
+            mirror={position === 'front'}
           />
         ) : (
           <CineCameraPreview style={StyleSheet.absoluteFill} resizeMode="cover" />
         )}
 
-        {/* Frame Guides Overlay */}
+        {/* Frame Guides */}
         {guideMode === 'thirds' && (
           <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-            <View style={[styles.gridLineH, { top: '33.33%' }]} />
-            <View style={[styles.gridLineH, { top: '66.66%' }]} />
-            <View style={[styles.gridLineV, { left: '33.33%' }]} />
-            <View style={[styles.gridLineV, { left: '66.66%' }]} />
+            <View style={[styles.gridH, { top: '33.33%' }]} />
+            <View style={[styles.gridH, { top: '66.66%' }]} />
+            <View style={[styles.gridV, { left: '33.33%' }]} />
+            <View style={[styles.gridV, { left: '66.66%' }]} />
           </View>
         )}
         {guideMode === 'crosshair' && (
-          <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.centerBox]}>
-            <View style={styles.safeAreaBox} />
-            <View style={styles.crosshairH} />
-            <View style={styles.crosshairV} />
+          <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.center]}>
+            <View style={styles.safeFrame} />
+            <View style={styles.crossH} />
+            <View style={styles.crossV} />
           </View>
         )}
         {guideMode === 'scope239' && (
           <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-            <View style={[styles.scopeBar, { top: 0, height: isLandscape ? '12%' : '22%' }]} />
-            <View style={[styles.scopeBar, { bottom: 0, height: isLandscape ? '12%' : '22%' }]} />
+            <View style={[styles.scopeMask, { top: 0, height: '22%' }]} />
+            <View style={[styles.scopeMask, { bottom: 0, height: '22%' }]} />
           </View>
         )}
         {guideMode === 'vertical916' && (
-          <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.centerBox]}>
-            <View style={styles.verticalGuideFrame} />
+          <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.center]}>
+            <View style={styles.vertFrame} />
           </View>
         )}
 
-        {/* Tap-to-Focus Blackmagic Amber Corner Reticle */}
+        {/* Focus / AE-AF Lock Reticle */}
         {focusReticle && (
           <View
             pointerEvents="none"
             style={[
-              styles.focusReticle,
+              styles.reticle,
               { left: focusReticle.x - 34, top: focusReticle.y - 34 },
             ]}
           >
-            <View style={[styles.reticleCorner, styles.rcTL]} />
-            <View style={[styles.reticleCorner, styles.rcTR]} />
-            <View style={[styles.reticleCorner, styles.rcBL]} />
-            <View style={[styles.reticleCorner, styles.rcBR]} />
-            <Text style={styles.reticleText}>AF</Text>
+            <View style={[styles.rc, styles.rcTL, focusReticle.locked && styles.rcLocked]} />
+            <View style={[styles.rc, styles.rcTR, focusReticle.locked && styles.rcLocked]} />
+            <View style={[styles.rc, styles.rcBL, focusReticle.locked && styles.rcLocked]} />
+            <View style={[styles.rc, styles.rcBR, focusReticle.locked && styles.rcLocked]} />
           </View>
         )}
 
-        {/* QR Code Scanner Target Overlay */}
+        {/* QR Scan Overlay */}
         {qrScanMode && (
-          <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.centerBox]}>
+          <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.center]}>
             <View style={styles.qrFrame}>
-              <View style={[styles.reticleCorner, styles.rcTL]} />
-              <View style={[styles.reticleCorner, styles.rcTR]} />
-              <View style={[styles.reticleCorner, styles.rcBL]} />
-              <View style={[styles.reticleCorner, styles.rcBR]} />
+              <View style={[styles.rc, styles.rcTL]} />
+              <View style={[styles.rc, styles.rcTR]} />
+              <View style={[styles.rc, styles.rcBL]} />
+              <View style={[styles.rc, styles.rcBR]} />
             </View>
-            <Text style={styles.qrHint}>对准电脑导播台二维码自动配对连接</Text>
+            <Text style={styles.qrTip}>对准电脑端导播台二维码</Text>
           </View>
         )}
 
-        {/* Shutter Flash Feedback */}
-        {shutterFlash && <View pointerEvents="none" style={styles.shutterFlashOverlay} />}
-      </Pressable>
+        {shutterFlash && <View pointerEvents="none" style={styles.flashOverlay} />}
+      </View>
 
-      {/* Permission / Hardware Error Overlay */}
+      {/* Permission Overlay */}
       {permissionState !== 'granted' && (
-        <View style={styles.permissionOverlay}>
+        <View style={styles.permOverlay}>
           {permissionState === 'checking' ? (
             <>
-              <ActivityIndicator size="large" color="#f59e0b" />
-              <Text style={styles.permissionTitle}>正在初始化原生电影机硬件…</Text>
+              <ActivityIndicator size="large" color={COLORS.amber} />
+              <Text style={styles.permTitle}>正在启动原生相机…</Text>
             </>
           ) : (
             <>
-              <Text style={styles.permissionTitle}>需要相机与麦克风权限</Text>
-              <Text style={styles.permissionSub}>
-                {sessionError ?? '请授权访问相机以启用实时取景、手动曝光控制和本地录制。'}
-              </Text>
-              <Pressable style={styles.permissionBtn} onPress={() => void bootstrapCamera()}>
-                <Text style={styles.permissionBtnText}>重新请求权限</Text>
-              </Pressable>
+              <Camera size={40} color={COLORS.amber} />
+              <Text style={styles.permTitle}>需要相机与麦克风权限</Text>
+              <Text style={styles.permSub}>{sessionError}</Text>
+              <Button mode="contained" onPress={() => void bootstrapCamera()} style={{ marginTop: 8 }}>
+                重新授权
+              </Button>
             </>
           )}
         </View>
       )}
 
-      {/* 2. BLACKMAGIC TOP CINEMA TELEMETRY & PARAMETER STRIP */}
-      <View style={styles.topHudWrap}>
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.topHudBar}
-        >
-          <Pressable
-            style={[styles.paramCell, activeDial === 'fps' && styles.paramCellActive]}
-            onPress={() => toggleDial('fps')}
-          >
-            <Text style={styles.paramLabel}>FPS</Text>
-            <Text style={styles.paramValue}>{settings.fps}</Text>
-          </Pressable>
-
-          <Pressable
-            style={[styles.paramCell, activeDial === 'shutter' && styles.paramCellActive]}
-            onPress={() => toggleDial('shutter')}
-          >
-            <Text style={styles.paramLabel}>
-              SHUTTER {settings.autoExposure ? 'A' : 'M'}
-            </Text>
-            <Text style={[styles.paramValue, !settings.autoExposure && styles.paramManual]}>
-              1/{displayedShutter}
-            </Text>
-          </Pressable>
-
-          <Pressable
-            style={[styles.paramCell, activeDial === 'iso' && styles.paramCellActive]}
-            onPress={() => toggleDial('iso')}
-          >
-            <Text style={styles.paramLabel}>ISO {settings.autoExposure ? 'A' : 'M'}</Text>
-            <Text style={[styles.paramValue, !settings.autoExposure && styles.paramManual]}>
-              {displayedIso}
-            </Text>
-          </Pressable>
-
-          <Pressable
-            style={[styles.paramCell, activeDial === 'wb' && styles.paramCellActive]}
-            onPress={() => toggleDial('wb')}
-          >
-            <Text style={styles.paramLabel}>
-              WB {settings.autoWhiteBalance ? 'A' : 'M'}
-            </Text>
-            <Text style={[styles.paramValue, !settings.autoWhiteBalance && styles.paramManual]}>
-              {displayedWb}K
-            </Text>
-          </Pressable>
-
-          <Pressable
-            style={[styles.paramCell, activeDial === 'ev' && styles.paramCellActive]}
-            onPress={() => toggleDial('ev')}
-          >
-            <Text style={styles.paramLabel}>EV</Text>
-            <Text style={styles.paramValue}>
-              {exposureBias >= 0 ? `+${exposureBias.toFixed(1)}` : exposureBias.toFixed(1)}
-            </Text>
-          </Pressable>
-
-          <Pressable
-            style={[styles.paramCell, activeDial === 'res' && styles.paramCellActive]}
-            onPress={() => toggleDial('res')}
-          >
-            <Text style={styles.paramLabel}>
-              {settings.colorProfile === 'apple-log' ? 'APPLE LOG' : codec.toUpperCase()}
-            </Text>
-            <Text style={styles.paramValue}>
-              {settings.resolution.width >= 3840
-                ? '4K'
-                : settings.resolution.width >= 1920
-                  ? '1080P'
-                  : '720P'}
-            </Text>
-          </Pressable>
-        </ScrollView>
-
-        {/* Second slim status row: SMPTE Timecode + Audio VU + Storage + Battery + Tally/LAN */}
-        <View style={styles.subStatusRow}>
-          <View style={[styles.tcBadge, isRecording && styles.tcBadgeRec]}>
-            <View style={[styles.recDot, isRecording && styles.recDotLive]} />
-            <Text style={[styles.tcText, isRecording && styles.tcTextRec]}>
-              {formatTimecode(recElapsedMs, settings.fps)}
-            </Text>
-          </View>
-
-          {/* Real-time Audio dBFS Meter */}
-          <View style={styles.vuWrap}>
-            <Text style={styles.vuLabel}>CH1/2</Text>
-            <View style={styles.vuTrack}>
-              <View
-                style={[
-                  styles.vuFill,
-                  {
-                    width: `${Math.round(vuRatio * 100)}%`,
-                    backgroundColor:
-                      vuRatio > 0.88 ? '#ef4444' : vuRatio > 0.72 ? '#f59e0b' : '#22c55e',
-                  },
-                ]}
-              />
+      {/* 2. CLEAN MINIMAL TOP BAR (iPhone Camera / Blackmagic style) */}
+      <View style={[styles.topArea, { paddingTop: Math.max(insets.top, 10) + 4 }]}>
+        <View style={styles.topBar}>
+          {/* Left: REC Timer OR Compact Resolution/FPS/Pro Toggle */}
+          {isRecording ? (
+            <View style={styles.recPill}>
+              <View style={styles.recDotLive} />
+              <Text style={styles.recPillText}>{formatTimecode(recElapsedMs, settings.fps)}</Text>
             </View>
-          </View>
+          ) : (
+            <Pressable
+              style={styles.topChip}
+              onPress={() => setShowProBar((v) => !v)}
+            >
+              <Text style={styles.topChipText}>
+                {captureMode === 'photo'
+                  ? '4:3 · 高清'
+                  : `${settings.resolution.width >= 3840 ? '4K' : settings.resolution.width >= 1920 ? 'HD' : '720'} ${settings.fps}`}
+              </Text>
+              {showProBar ? (
+                <ChevronUp size={13} color={COLORS.amber} />
+              ) : (
+                <ChevronDown size={13} color={COLORS.textMuted} />
+              )}
+            </Pressable>
+          )}
 
-          <View style={styles.sysBadges}>
+          {/* Center: Tally / AE-AF Lock / LAN badge */}
+          <View style={styles.topCenter}>
             {tally !== 'off' && (
-              <View
-                style={[
-                  styles.tallyPill,
-                  tally === 'program' ? styles.tallyPgm : styles.tallyPvw,
-                ]}
-              >
-                <Text style={styles.tallyPillText}>
-                  {tally === 'program' ? 'PGM' : 'PVW'}
-                </Text>
+              <View style={[styles.badgePill, { backgroundColor: tally === 'program' ? COLORS.redDark : '#16a34a' }]}>
+                <Text style={styles.badgePillText}>{tally === 'program' ? 'PGM 直播' : 'PVW 预监'}</Text>
               </View>
             )}
-            {lanStatus === 'connected' && (
-              <Text style={styles.sysTextCyan}>LAN {rttMs}ms</Text>
-            )}
-            <Text style={styles.sysText}>{telemetry.freeStorageGB.toFixed(1)}GB</Text>
-            <Text
-              style={[
-                styles.sysText,
-                telemetry.batteryPercent <= 20 && { color: '#ef4444' },
-              ]}
-            >
-              {telemetry.batteryPercent}%
-            </Text>
-          </View>
-        </View>
-
-        {/* 3. CONTEXTUAL BLACKMAGIC DIAL TRAY (Expands under top bar on tap) */}
-        {activeDial && (
-          <View style={styles.dialTray}>
-            {activeDial === 'fps' && (
-              <View style={styles.dialRow}>
-                {(capabilities.fpsOptions.length ? capabilities.fpsOptions : [24, 25, 30, 60]).map(
-                  (fpsOpt) => (
-                    <Pressable
-                      key={fpsOpt}
-                      style={[styles.dialChip, settings.fps === fpsOpt && styles.dialChipActive]}
-                      onPress={() => applyCameraPatch({ fps: fpsOpt })}
-                    >
-                      <Text style={styles.dialChipText}>{fpsOpt} fps</Text>
-                    </Pressable>
-                  )
-                )}
+            {telemetry.afLocked && tally === 'off' && (
+              <View style={[styles.badgePill, { backgroundColor: COLORS.amber }]}>
+                <Lock size={10} color="#000" />
+                <Text style={[styles.badgePillText, { color: '#000' }]}>AE/AF 锁定</Text>
               </View>
             )}
-
-            {activeDial === 'shutter' && (
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.dialRow}>
-                <Pressable
-                  style={[styles.dialChip, settings.autoExposure && styles.dialChipActive]}
-                  onPress={() => applyCameraPatch({ autoExposure: true })}
-                >
-                  <Text style={styles.dialChipText}>AUTO</Text>
-                </Pressable>
-                <Pressable
-                  style={styles.dialChip}
-                  onPress={() =>
-                    applyCameraPatch({
-                      autoExposure: false,
-                      shutterDenominator: settings.fps * 2,
-                      iso: displayedIso,
-                    })
-                  }
-                >
-                  <Text style={[styles.dialChipText, { color: '#38bdf8' }]}>
-                    180° (1/{settings.fps * 2})
-                  </Text>
-                </Pressable>
-                {SHUTTER_PRESETS.map((denom) => (
-                  <Pressable
-                    key={denom}
-                    style={[
-                      styles.dialChip,
-                      !settings.autoExposure && settings.shutterDenominator === denom && styles.dialChipActive,
-                    ]}
-                    onPress={() =>
-                      applyCameraPatch({
-                        autoExposure: false,
-                        shutterDenominator: denom,
-                        iso: displayedIso,
-                      })
-                    }
-                  >
-                    <Text style={styles.dialChipText}>1/{denom}</Text>
-                  </Pressable>
-                ))}
-              </ScrollView>
-            )}
-
-            {activeDial === 'iso' && (
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.dialRow}>
-                <Pressable
-                  style={[styles.dialChip, settings.autoExposure && styles.dialChipActive]}
-                  onPress={() => applyCameraPatch({ autoExposure: true })}
-                >
-                  <Text style={styles.dialChipText}>AUTO</Text>
-                </Pressable>
-                <Pressable
-                  style={styles.dialChip}
-                  onPress={() =>
-                    applyCameraPatch({
-                      autoExposure: false,
-                      iso: Math.max(capabilities.isoRange[0], displayedIso - 50),
-                      shutterDenominator: displayedShutter,
-                    })
-                  }
-                >
-                  <Text style={styles.dialChipText}>-50</Text>
-                </Pressable>
-                {ISO_PRESETS.filter(
-                  (v) => v >= capabilities.isoRange[0] && v <= capabilities.isoRange[1]
-                ).map((isoVal) => (
-                  <Pressable
-                    key={isoVal}
-                    style={[
-                      styles.dialChip,
-                      !settings.autoExposure && Math.abs(settings.iso - isoVal) < 25 && styles.dialChipActive,
-                    ]}
-                    onPress={() =>
-                      applyCameraPatch({
-                        autoExposure: false,
-                        iso: isoVal,
-                        shutterDenominator: displayedShutter,
-                      })
-                    }
-                  >
-                    <Text style={styles.dialChipText}>{isoVal}</Text>
-                  </Pressable>
-                ))}
-                <Pressable
-                  style={styles.dialChip}
-                  onPress={() =>
-                    applyCameraPatch({
-                      autoExposure: false,
-                      iso: Math.min(capabilities.isoRange[1], displayedIso + 50),
-                      shutterDenominator: displayedShutter,
-                    })
-                  }
-                >
-                  <Text style={styles.dialChipText}>+50</Text>
-                </Pressable>
-              </ScrollView>
-            )}
-
-            {activeDial === 'wb' && (
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.dialRow}>
-                <Pressable
-                  style={[styles.dialChip, settings.autoWhiteBalance && styles.dialChipActive]}
-                  onPress={() => applyCameraPatch({ autoWhiteBalance: true })}
-                >
-                  <Text style={styles.dialChipText}>AWB</Text>
-                </Pressable>
-                {WB_PRESETS.map((item) => (
-                  <Pressable
-                    key={item.k}
-                    style={[
-                      styles.dialChip,
-                      !settings.autoWhiteBalance &&
-                        Math.abs(settings.whiteBalanceKelvin - item.k) < 150 &&
-                        styles.dialChipActive,
-                    ]}
-                    onPress={() =>
-                      applyCameraPatch({
-                        autoWhiteBalance: false,
-                        whiteBalanceKelvin: item.k,
-                        whiteBalanceTint: wbTint,
-                      })
-                    }
-                  >
-                    <Text style={styles.dialChipText}>{item.label}</Text>
-                  </Pressable>
-                ))}
-              </ScrollView>
-            )}
-
-            {activeDial === 'ev' && (
-              <View style={styles.dialRow}>
-                {EV_PRESETS.map((val) => (
-                  <Pressable
-                    key={val}
-                    style={[
-                      styles.dialChip,
-                      Math.abs(exposureBias - val) < 0.15 && styles.dialChipActive,
-                    ]}
-                    onPress={() => applyCameraPatch({ exposureBias: val })}
-                  >
-                    <Text style={styles.dialChipText}>
-                      {val > 0 ? `+${val.toFixed(1)}` : val.toFixed(1)}
-                    </Text>
-                  </Pressable>
-                ))}
-              </View>
-            )}
-
-            {activeDial === 'res' && (
-              <View style={{ gap: 8 }}>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.dialRow}>
-                  {capabilities.resolutions.map((r: ResolutionOption) => (
-                    <Pressable
-                      key={r.label}
-                      style={[
-                        styles.dialChip,
-                        settings.resolution.width === r.width && styles.dialChipActive,
-                      ]}
-                      onPress={() => applyCameraPatch({ resolution: r })}
-                    >
-                      <Text style={styles.dialChipText}>{r.label}</Text>
-                    </Pressable>
-                  ))}
-                  {(['h264', 'hevc'] as const).map((c) => (
-                    <Pressable
-                      key={c}
-                      style={[styles.dialChip, codec === c && styles.dialChipActive]}
-                      onPress={() => applyCameraPatch({ codec: c })}
-                    >
-                      <Text style={styles.dialChipText}>{c.toUpperCase()}</Text>
-                    </Pressable>
-                  ))}
-                </ScrollView>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.dialRow}>
-                  {(
-                    [
-                      { id: 'rec709', label: 'Rec.709' },
-                      { id: 'hdr10', label: 'HLG HDR' },
-                      ...(capabilities.supportsAppleLog
-                        ? [{ id: 'apple-log' as ColorProfile, label: 'Apple Log' }]
-                        : []),
-                    ] as Array<{ id: ColorProfile; label: string }>
-                  ).map((cp) => (
-                    <Pressable
-                      key={cp.id}
-                      style={[
-                        styles.dialChip,
-                        settings.colorProfile === cp.id && styles.dialChipActive,
-                      ]}
-                      onPress={() => applyCameraPatch({ colorProfile: cp.id })}
-                    >
-                      <Text style={styles.dialChipText}>{cp.label}</Text>
-                    </Pressable>
-                  ))}
-                  {(
-                    [
-                      { id: 'off', label: '防抖关' },
-                      { id: 'standard', label: '标准防抖' },
-                      { id: 'cinematic', label: '电影级防抖' },
-                    ] as const
-                  ).map((st) => (
-                    <Pressable
-                      key={st.id}
-                      style={[
-                        styles.dialChip,
-                        settings.stabilization === st.id && styles.dialChipActive,
-                      ]}
-                      onPress={() => applyCameraPatch({ stabilization: st.id })}
-                    >
-                      <Text style={styles.dialChipText}>{st.label}</Text>
-                    </Pressable>
-                  ))}
-                </ScrollView>
+            {lanStatus === 'connected' && !telemetry.afLocked && tally === 'off' && (
+              <View style={[styles.badgePill, { backgroundColor: 'rgba(14,116,144,0.85)' }]}>
+                <Wifi size={10} color="#fff" />
+                <Text style={styles.badgePillText}>{rttMs}ms</Text>
               </View>
             )}
           </View>
-        )}
-      </View>
 
-      {/* Floating Toast Notification */}
-      {toastMsg && (
-        <View pointerEvents="none" style={styles.toastBanner}>
-          <Text style={styles.toastText}>{toastMsg}</Text>
-        </View>
-      )}
-
-      {/* 4. BLACKMAGIC BOTTOM CINEMA CONTROL DECK */}
-      <View style={styles.bottomDeck}>
-        {/* Manual Focus Rack Strip (toggled by MF button) */}
-        {showMfBar && (
-          <View style={styles.mfBar}>
-            <Text style={styles.mfLabel}>MF {Math.round(displayedFocus * 100)}%</Text>
-            <View style={styles.mfSteps}>
-              {[0.0, 0.15, 0.3, 0.45, 0.6, 0.75, 0.9, 1.0].map((pos) => (
-                <Pressable
-                  key={pos}
-                  style={[
-                    styles.mfTick,
-                    !settings.autoFocus && Math.abs(settings.focusDistance - pos) < 0.08 && styles.mfTickActive,
-                  ]}
-                  onPress={() => applyCameraPatch({ autoFocus: false, focusDistance: pos })}
-                >
-                  <Text style={styles.mfTickText}>
-                    {pos === 0 ? '近' : pos === 1 ? '∞' : `${Math.round(pos * 10)}`}
-                  </Text>
-                </Pressable>
-              ))}
-            </View>
+          {/* Right: Crisp Rotating Lucide Icon Actions */}
+          <View style={styles.topIcons}>
             <Pressable
-              style={[styles.mfAutoBtn, settings.autoFocus && styles.mfAutoBtnActive]}
-              onPress={() => applyCameraPatch({ autoFocus: true })}
-            >
-              <Text style={styles.mfAutoText}>AF</Text>
-            </Pressable>
-          </View>
-        )}
-
-        {/* Lens & Zoom Switcher Row */}
-        <View style={styles.lensZoomRow}>
-          <View style={styles.lensGroup}>
-            {availableLenses.map((l) => (
-              <Pressable
-                key={l}
-                style={[styles.lensPill, settings.lens === l && styles.lensPillActive]}
-                onPress={() => applyCameraPatch({ lens: l, zoom: 1.0 })}
-              >
-                <Text
-                  style={[
-                    styles.lensPillText,
-                    settings.lens === l && styles.lensPillTextActive,
-                  ]}
-                >
-                  {LENS_LABELS[l] ?? l}
-                </Text>
-              </Pressable>
-            ))}
-          </View>
-
-          <View style={styles.zoomGroup}>
-            {ZOOM_PRESETS.map((z) => (
-              <Pressable
-                key={z}
-                style={[
-                  styles.zoomPill,
-                  Math.abs(telemetry.zoom - z) < 0.25 && styles.zoomPillActive,
-                ]}
-                onPress={() => {
-                  void CineCameraBridge.setZoom(z);
-                  setSettings((prev) => ({ ...prev, zoom: z }));
-                }}
-              >
-                <Text style={styles.zoomPillText}>{z}x</Text>
-              </Pressable>
-            ))}
-          </View>
-        </View>
-
-        {/* Primary Cinema Transport & Pro Tools Row */}
-        <View style={styles.transportRow}>
-          {/* Left Quick Cinema Controls */}
-          <View style={styles.toolGroup}>
-            <Pressable
-              style={[styles.toolBtn, showMfBar && styles.toolBtnAmber]}
-              onPress={() => setShowMfBar((v) => !v)}
-            >
-              <Text style={styles.toolBtnText}>{settings.autoFocus ? 'AF' : 'MF'}</Text>
-            </Pressable>
-            <Pressable
-              style={[styles.toolBtn, settings.torch && styles.toolBtnAmber]}
+              style={[styles.iconCircle, settings.torch && styles.iconCircleAmber]}
               onPress={() => applyCameraPatch({ torch: !settings.torch })}
             >
-              <Text style={styles.toolBtnText}>补光</Text>
-            </Pressable>
-            <Pressable
-              style={[styles.toolBtn, guideMode !== 'off' && styles.toolBtnAmber]}
-              onPress={cycleGuideMode}
-            >
-              <Text style={styles.toolBtnText}>参考线</Text>
-            </Pressable>
-            <Pressable
-              style={[styles.toolBtn, beauty.enabled && styles.toolBtnCyan]}
-              onPress={() => {
-                setActiveDial(null);
-                setDrawerTab('beauty');
-              }}
-            >
-              <Text style={styles.toolBtnText}>美颜</Text>
-            </Pressable>
-          </View>
-
-          {/* Center Record + Photo Shutter */}
-          <View style={styles.shutterCluster}>
-            <Pressable style={styles.photoBtn} onPress={() => void handleCapturePhoto()}>
-              <Text style={styles.photoBtnText}>拍照</Text>
+              <OrientationRotator orientation={orientation}>
+                {settings.torch ? (
+                  <Zap size={16} color="#000" />
+                ) : (
+                  <ZapOff size={16} color={COLORS.text} />
+                )}
+              </OrientationRotator>
             </Pressable>
 
             <Pressable
-              style={[styles.recRing, isRecording && styles.recRingActive]}
-              onPress={() => void handleToggleRecord()}
-            >
-              <View style={[styles.recCore, isRecording && styles.recCoreStop]} />
-            </Pressable>
-          </View>
-
-          {/* Right Clips / QR / LAN / Director Switch */}
-          <View style={styles.toolGroup}>
-            <Pressable
-              style={styles.toolBtn}
-              onPress={() => {
-                setActiveDial(null);
-                void refreshClips();
-                setDrawerTab('clips');
-              }}
-            >
-              <Text style={styles.toolBtnText}>素材({clips.length})</Text>
-            </Pressable>
-            <Pressable
-              style={[styles.toolBtn, qrScanMode && styles.toolBtnAmber]}
+              style={[styles.iconCircle, qrScanMode && styles.iconCircleAmber]}
               onPress={handleToggleQrScan}
             >
-              <Text style={styles.toolBtnText}>{qrScanMode ? '取消扫' : '扫码连'}</Text>
+              <OrientationRotator orientation={orientation}>
+                <QrCode size={16} color={qrScanMode ? '#000' : COLORS.text} />
+              </OrientationRotator>
             </Pressable>
+
             <Pressable
-              style={[
-                styles.toolBtn,
-                lanStatus === 'connected' ? styles.toolBtnGreen : styles.toolBtnBlue,
-              ]}
-              onPress={() => {
-                setActiveDial(null);
-                setDrawerTab('lan');
-              }}
+              style={[styles.iconCircle, sheetTab === 'lan' && styles.iconCircleCyan]}
+              onPress={() => setSheetTab('lan')}
             >
-              <Text style={styles.toolBtnText}>
-                {lanStatus === 'connected' ? '已联机' : '联机'}
-              </Text>
+              <OrientationRotator orientation={orientation}>
+                <Wifi size={16} color={lanStatus === 'connected' ? COLORS.green : COLORS.text} />
+              </OrientationRotator>
             </Pressable>
+
             <Pressable
-              style={styles.toolBtnDirector}
+              style={[styles.iconCircle, sheetTab === 'pro' && styles.iconCircleAmber]}
+              onPress={() => setSheetTab('pro')}
+            >
+              <OrientationRotator orientation={orientation}>
+                <SlidersHorizontal size={16} color={COLORS.text} />
+              </OrientationRotator>
+            </Pressable>
+
+            <Pressable
+              style={styles.directorIconBtn}
               onPress={() => {
                 void stopLanConnection();
                 onSwitchToDirector();
               }}
             >
-              <Text style={styles.toolBtnText}>导播台</Text>
+              <OrientationRotator orientation={orientation}>
+                <MonitorPlay size={16} color="#fff" />
+              </OrientationRotator>
+            </Pressable>
+          </View>
+        </View>
+
+        {/* Optional Slim Pro Parameter Strip (Glass pill, toggles cleanly) */}
+        {showProBar && (
+          <View style={styles.proStripWrap}>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.proStrip}
+            >
+              {captureMode === 'video' && (
+                <Pressable
+                  style={[styles.proCell, activeDial === 'fps' && styles.proCellActive]}
+                  onPress={() => setActiveDial((p) => (p === 'fps' ? null : 'fps'))}
+                >
+                  <Text style={styles.proLabel}>FPS</Text>
+                  <Text style={styles.proVal}>{settings.fps}</Text>
+                </Pressable>
+              )}
+
+              <Pressable
+                style={[styles.proCell, activeDial === 'shutter' && styles.proCellActive]}
+                onPress={() => setActiveDial((p) => (p === 'shutter' ? null : 'shutter'))}
+              >
+                <Text style={styles.proLabel}>快门</Text>
+                <Text style={[styles.proVal, !settings.autoExposure && styles.proValManual]}>
+                  1/{displayedShutter}
+                </Text>
+              </Pressable>
+
+              <Pressable
+                style={[styles.proCell, activeDial === 'iso' && styles.proCellActive]}
+                onPress={() => setActiveDial((p) => (p === 'iso' ? null : 'iso'))}
+              >
+                <Text style={styles.proLabel}>ISO</Text>
+                <Text style={[styles.proVal, !settings.autoExposure && styles.proValManual]}>
+                  {displayedIso}
+                </Text>
+              </Pressable>
+
+              <Pressable
+                style={[styles.proCell, activeDial === 'wb' && styles.proCellActive]}
+                onPress={() => setActiveDial((p) => (p === 'wb' ? null : 'wb'))}
+              >
+                <Text style={styles.proLabel}>色温</Text>
+                <Text style={[styles.proVal, !settings.autoWhiteBalance && styles.proValManual]}>
+                  {displayedWb}K
+                </Text>
+              </Pressable>
+
+              <Pressable
+                style={[styles.proCell, activeDial === 'ev' && styles.proCellActive]}
+                onPress={() => setActiveDial((p) => (p === 'ev' ? null : 'ev'))}
+              >
+                <Text style={styles.proLabel}>EV</Text>
+                <Text style={styles.proVal}>
+                  {exposureBias >= 0 ? `+${exposureBias.toFixed(1)}` : exposureBias.toFixed(1)}
+                </Text>
+              </Pressable>
+
+              {captureMode === 'video' && (
+                <Pressable
+                  style={[styles.proCell, activeDial === 'res' && styles.proCellActive]}
+                  onPress={() => setActiveDial((p) => (p === 'res' ? null : 'res'))}
+                >
+                  <Text style={styles.proLabel}>
+                    {settings.colorProfile === 'apple-log' ? 'LOG' : codec.toUpperCase()}
+                  </Text>
+                  <Text style={styles.proVal}>
+                    {settings.resolution.width >= 3840 ? '4K' : settings.resolution.width >= 1920 ? '1080P' : '720P'}
+                  </Text>
+                </Pressable>
+              )}
+
+              <View style={styles.metaDivider} />
+              <View style={styles.sysMini}>
+                <Battery size={12} color={telemetry.batteryPercent <= 20 ? COLORS.red : COLORS.textMuted} />
+                <Text style={styles.sysMiniText}>{telemetry.batteryPercent}%</Text>
+              </View>
+              <Text style={styles.sysMiniText}>{telemetry.freeStorageGB.toFixed(0)}G</Text>
+            </ScrollView>
+
+            {/* Hairline live audio meter in video mode */}
+            {captureMode === 'video' && (
+              <View style={styles.vuSlimTrack}>
+                <View
+                  style={[
+                    styles.vuSlimFill,
+                    {
+                      width: `${Math.round(vuRatio * 100)}%`,
+                      backgroundColor:
+                        vuRatio > 0.88 ? COLORS.red : vuRatio > 0.72 ? COLORS.amber : COLORS.green,
+                    },
+                  ]}
+                />
+              </View>
+            )}
+          </View>
+        )}
+      </View>
+
+      {/* Transient Pinch-Zoom & Active Physical Lens Badge */}
+      {pinchZoomBadge !== null && (
+        <View pointerEvents="none" style={styles.zoomFloatBadge}>
+          <OrientationRotator orientation={orientation}>
+            <Text style={styles.zoomFloatText}>
+              {pinchZoomBadge.toFixed(1)}× · {LENS_ZH[telemetry.activeLens] ?? '广角'}
+            </Text>
+          </OrientationRotator>
+        </View>
+      )}
+
+      {/* Toast Notification */}
+      {toastMsg && (
+        <View pointerEvents="none" style={styles.toast}>
+          <Text style={styles.toastText}>{toastMsg}</Text>
+        </View>
+      )}
+
+      {/* 3. BOTTOM CAMERA DECK (Exact iPhone Camera / Blackmagic Rhythm) */}
+      <View style={[styles.bottomArea, { paddingBottom: Math.max(insets.bottom, 12) + 6 }]}>
+        {/* Floating Optical Zoom Preset Pills (switches REAL physical lenses!) */}
+        {position === 'back' && zoomPresets.length > 0 && (
+          <View style={styles.zoomRow}>
+            <View style={styles.zoomPillContainer}>
+              {zoomPresets.map((p) => {
+                const isActive = Math.abs(p - closestPreset) < 0.05;
+                return (
+                  <Pressable
+                    key={p}
+                    style={[styles.zoomBtn, isActive && styles.zoomBtnActive]}
+                    onPress={() => handleSelectZoomPreset(p)}
+                  >
+                    <OrientationRotator orientation={orientation}>
+                      <Text style={[styles.zoomBtnText, isActive && styles.zoomBtnTextActive]}>
+                        {isActive ? `${displayedZoom < 1 ? displayedZoom.toFixed(1) : formatPreset(Math.round(displayedZoom * 10) / 10)}×` : formatPreset(p)}
+                      </Text>
+                    </OrientationRotator>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+        )}
+
+        {/* Mode Switcher: PHOTO | VIDEO */}
+        <View style={styles.modeRow}>
+          <Pressable
+            style={styles.modeBtn}
+            onPress={() => void switchMode('photo')}
+          >
+            <Text style={[styles.modeText, captureMode === 'photo' && styles.modeTextActive]}>
+              拍照
+            </Text>
+            {captureMode === 'photo' && <View style={styles.modeDot} />}
+          </Pressable>
+          <Pressable
+            style={styles.modeBtn}
+            onPress={() => void switchMode('video')}
+          >
+            <Text style={[styles.modeText, captureMode === 'video' && styles.modeTextActive]}>
+              录像
+            </Text>
+            {captureMode === 'video' && <View style={styles.modeDot} />}
+          </Pressable>
+        </View>
+
+        {/* Primary Shutter Row: Thumbnail | Shutter | Flip */}
+        <View style={styles.shutterRow}>
+          {/* Left: Last Capture Thumbnail */}
+          <Pressable
+            style={styles.thumbBtn}
+            onPress={() => {
+              void refreshClips();
+              setSheetTab('clips');
+            }}
+          >
+            <OrientationRotator orientation={orientation} style={styles.thumbInner}>
+              {latestThumb ? (
+                <Image source={{ uri: latestThumb }} style={styles.thumbImg} />
+              ) : (
+                <Film size={20} color={COLORS.textMuted} />
+              )}
+            </OrientationRotator>
+            {clips.length > 0 && (
+              <View style={styles.thumbCount}>
+                <Text style={styles.thumbCountText}>{clips.length}</Text>
+              </View>
+            )}
+          </Pressable>
+
+          {/* Center: Adaptive Shutter Button */}
+          <Pressable onPress={() => void handleShutterPress()}>
+            <Animated.View style={[styles.shutterOuter, { transform: [{ scale: shutterScale }] }]}>
+              <View
+                style={[
+                  styles.shutterInner,
+                  captureMode === 'photo' ? styles.shutterPhoto : styles.shutterVideo,
+                  isRecording && styles.shutterRecording,
+                ]}
+              />
+            </Animated.View>
+          </Pressable>
+
+          {/* Right: Beauty + Flip Camera */}
+          <View style={styles.rightCluster}>
+            <Pressable
+              style={[styles.miniCircle, beauty.enabled && styles.miniCircleCyan]}
+              onPress={() => setSheetTab('beauty')}
+            >
+              <OrientationRotator orientation={orientation}>
+                <Sparkles size={17} color={beauty.enabled ? '#000' : COLORS.text} />
+              </OrientationRotator>
+            </Pressable>
+            <Pressable style={styles.flipBtn} onPress={handleFlipCamera}>
+              <OrientationRotator orientation={orientation}>
+                <RefreshCcw size={21} color={COLORS.text} />
+              </OrientationRotator>
             </Pressable>
           </View>
         </View>
       </View>
 
-      {/* 5. DRAWER MODALS: METAL BEAUTY / CLIPS LIBRARY / LAN DIRECTOR CONNECTION */}
+      {/* 4. PARAMETER DIAL BOTTOM SHEET (Paper Surface + Slider + Chips) */}
       <Modal
-        visible={drawerTab !== null}
+        visible={activeDial !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setActiveDial(null)}
+      >
+        <Pressable style={styles.sheetOverlay} onPress={() => setActiveDial(null)}>
+          <Pressable onPress={(e) => e.stopPropagation()}>
+            <Surface style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, 16) }]} elevation={5}>
+              <View style={styles.sheetHandle} />
+              <View style={styles.sheetHead}>
+                <Text style={styles.sheetTitle}>
+                  {activeDial === 'fps' && '帧率 (FPS)'}
+                  {activeDial === 'shutter' && '快门速度'}
+                  {activeDial === 'iso' && `ISO 感光度 · ${displayedIso}`}
+                  {activeDial === 'wb' && `白平衡色温 · ${displayedWb}K`}
+                  {activeDial === 'ev' && `曝光补偿 · ${exposureBias >= 0 ? `+${exposureBias.toFixed(1)}` : exposureBias.toFixed(1)} EV`}
+                  {activeDial === 'res' && '分辨率 / 编码 / 色彩 / 防抖'}
+                </Text>
+                <Pressable onPress={() => setActiveDial(null)}>
+                  <X size={20} color={COLORS.textMuted} />
+                </Pressable>
+              </View>
+
+              {activeDial === 'fps' && (
+                <View style={styles.chipWrap}>
+                  {(capabilities.fpsOptions.length ? capabilities.fpsOptions : [24, 25, 30, 60]).map((fps) => (
+                    <Chip
+                      key={fps}
+                      selected={settings.fps === fps}
+                      onPress={() => applyCameraPatch({ fps })}
+                      style={styles.chip}
+                    >
+                      {fps} fps
+                    </Chip>
+                  ))}
+                </View>
+              )}
+
+              {activeDial === 'shutter' && (
+                <View style={{ gap: 12 }}>
+                  <View style={styles.switchRow}>
+                    <Text style={styles.rowLabel}>自动曝光 (AE)</Text>
+                    <Switch
+                      value={settings.autoExposure}
+                      onValueChange={(v) => applyCameraPatch({ autoExposure: v })}
+                    />
+                  </View>
+                  <View style={styles.chipWrap}>
+                    <Chip
+                      selected={!settings.autoExposure && settings.shutterDenominator === settings.fps * 2}
+                      onPress={() =>
+                        applyCameraPatch({
+                          autoExposure: false,
+                          shutterDenominator: settings.fps * 2,
+                          iso: displayedIso,
+                        })
+                      }
+                      style={styles.chip}
+                    >
+                      180° 电影 (1/{settings.fps * 2})
+                    </Chip>
+                    {SHUTTER_PRESETS.map((d) => (
+                      <Chip
+                        key={d}
+                        selected={!settings.autoExposure && settings.shutterDenominator === d}
+                        onPress={() =>
+                          applyCameraPatch({
+                            autoExposure: false,
+                            shutterDenominator: d,
+                            iso: displayedIso,
+                          })
+                        }
+                        style={styles.chip}
+                      >
+                        1/{d}
+                      </Chip>
+                    ))}
+                  </View>
+                </View>
+              )}
+
+              {activeDial === 'iso' && (
+                <View style={{ gap: 12 }}>
+                  <View style={styles.switchRow}>
+                    <Text style={styles.rowLabel}>自动曝光 (AE)</Text>
+                    <Switch
+                      value={settings.autoExposure}
+                      onValueChange={(v) => applyCameraPatch({ autoExposure: v })}
+                    />
+                  </View>
+                  <Slider
+                    minimumValue={Math.max(25, Math.round(capabilities.isoRange[0]))}
+                    maximumValue={Math.min(6400, Math.round(capabilities.isoRange[1]))}
+                    step={25}
+                    value={displayedIso}
+                    minimumTrackTintColor={COLORS.amber}
+                    maximumTrackTintColor="#334155"
+                    thumbTintColor={COLORS.amber}
+                    onValueChange={(val) =>
+                      applyCameraPatch({
+                        autoExposure: false,
+                        iso: Math.round(val),
+                        shutterDenominator: displayedShutter,
+                      })
+                    }
+                  />
+                  <View style={styles.chipWrap}>
+                    {[50, 100, 200, 400, 800, 1600, 3200]
+                      .filter((v) => v >= capabilities.isoRange[0] && v <= capabilities.isoRange[1])
+                      .map((v) => (
+                        <Chip
+                          key={v}
+                          selected={!settings.autoExposure && Math.abs(settings.iso - v) < 25}
+                          onPress={() =>
+                            applyCameraPatch({
+                              autoExposure: false,
+                              iso: v,
+                              shutterDenominator: displayedShutter,
+                            })
+                          }
+                          style={styles.chip}
+                        >
+                          {v}
+                        </Chip>
+                      ))}
+                  </View>
+                </View>
+              )}
+
+              {activeDial === 'wb' && (
+                <View style={{ gap: 12 }}>
+                  <View style={styles.switchRow}>
+                    <Text style={styles.rowLabel}>自动白平衡 (AWB)</Text>
+                    <Switch
+                      value={settings.autoWhiteBalance}
+                      onValueChange={(v) => applyCameraPatch({ autoWhiteBalance: v })}
+                    />
+                  </View>
+                  <Slider
+                    minimumValue={2500}
+                    maximumValue={8000}
+                    step={100}
+                    value={displayedWb}
+                    minimumTrackTintColor={COLORS.amber}
+                    maximumTrackTintColor="#334155"
+                    thumbTintColor={COLORS.amber}
+                    onValueChange={(val) =>
+                      applyCameraPatch({
+                        autoWhiteBalance: false,
+                        whiteBalanceKelvin: Math.round(val),
+                      })
+                    }
+                  />
+                  <View style={styles.chipWrap}>
+                    {WB_PRESETS.map((item) => (
+                      <Chip
+                        key={item.k}
+                        selected={
+                          !settings.autoWhiteBalance &&
+                          Math.abs(settings.whiteBalanceKelvin - item.k) < 150
+                        }
+                        onPress={() =>
+                          applyCameraPatch({ autoWhiteBalance: false, whiteBalanceKelvin: item.k })
+                        }
+                        style={styles.chip}
+                      >
+                        {item.label} {item.k}K
+                      </Chip>
+                    ))}
+                  </View>
+                </View>
+              )}
+
+              {activeDial === 'ev' && (
+                <Slider
+                  minimumValue={-3.0}
+                  maximumValue={3.0}
+                  step={0.1}
+                  value={exposureBias}
+                  minimumTrackTintColor={COLORS.amber}
+                  maximumTrackTintColor="#334155"
+                  thumbTintColor={COLORS.amber}
+                  onValueChange={(v) => applyCameraPatch({ exposureBias: Number(v.toFixed(1)) })}
+                />
+              )}
+
+              {activeDial === 'res' && (
+                <View style={{ gap: 14 }}>
+                  <View style={styles.chipWrap}>
+                    {capabilities.resolutions.map((r: ResolutionOption) => (
+                      <Chip
+                        key={r.label}
+                        selected={settings.resolution.width === r.width}
+                        onPress={() => applyCameraPatch({ resolution: r })}
+                        style={styles.chip}
+                      >
+                        {r.label}
+                      </Chip>
+                    ))}
+                    {(['h264', 'hevc'] as const).map((c) => (
+                      <Chip
+                        key={c}
+                        selected={codec === c}
+                        onPress={() => applyCameraPatch({ codec: c })}
+                        style={styles.chip}
+                      >
+                        {c.toUpperCase()}
+                      </Chip>
+                    ))}
+                  </View>
+                  <View style={styles.chipWrap}>
+                    {(
+                      [
+                        { id: 'rec709', label: 'Rec.709' },
+                        { id: 'hdr10', label: 'HLG HDR' },
+                        ...(capabilities.supportsAppleLog
+                          ? [{ id: 'apple-log' as ColorProfile, label: 'Apple Log' }]
+                          : []),
+                      ] as Array<{ id: ColorProfile; label: string }>
+                    ).map((cp) => (
+                      <Chip
+                        key={cp.id}
+                        selected={settings.colorProfile === cp.id}
+                        onPress={() => applyCameraPatch({ colorProfile: cp.id })}
+                        style={styles.chip}
+                      >
+                        {cp.label}
+                      </Chip>
+                    ))}
+                  </View>
+                  <View style={styles.chipWrap}>
+                    {(
+                      [
+                        { id: 'off', label: '防抖关' },
+                        { id: 'standard', label: '标准防抖' },
+                        { id: 'cinematic', label: '电影级防抖' },
+                      ] as const
+                    ).map((s) => (
+                      <Chip
+                        key={s.id}
+                        selected={settings.stabilization === s.id}
+                        onPress={() => applyCameraPatch({ stabilization: s.id })}
+                        style={styles.chip}
+                      >
+                        {s.label}
+                      </Chip>
+                    ))}
+                  </View>
+                </View>
+              )}
+            </Surface>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      {/* 5. TOOL SHEETS: PRO SETTINGS / BEAUTY / CLIPS / LAN */}
+      <Modal
+        visible={sheetTab !== null}
         transparent
         animationType="slide"
-        onRequestClose={() => setDrawerTab(null)}
+        onRequestClose={() => setSheetTab(null)}
       >
-        <View style={styles.modalBackdrop}>
-          <View style={styles.modalSheet}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>
-                {drawerTab === 'beauty'
-                  ? `人像美颜引擎 (${tierDecision?.tier ?? 'T1'} · Metal GPU)`
-                  : drawerTab === 'clips'
-                    ? `本机素材库 (${clips.length})`
-                    : '局域网 / 热点连接电脑导播台'}
+        <View style={styles.sheetOverlay}>
+          <Surface
+            style={[
+              styles.sheet,
+              { maxHeight: '76%', paddingBottom: Math.max(insets.bottom, 16) },
+            ]}
+            elevation={5}
+          >
+            <View style={styles.sheetHandle} />
+            <View style={styles.sheetHead}>
+              <Text style={styles.sheetTitle}>
+                {sheetTab === 'pro' && '专业设置与辅助工具'}
+                {sheetTab === 'beauty' && `人像美颜 (${tierDecision?.tier ?? 'T1'} · Metal GPU)`}
+                {sheetTab === 'clips' && `本地素材库 (${clips.length})`}
+                {sheetTab === 'lan' && '接入桌面导播台'}
               </Text>
-              <Pressable style={styles.modalCloseBtn} onPress={() => setDrawerTab(null)}>
-                <Text style={styles.modalCloseText}>完成</Text>
+              <Pressable onPress={() => setSheetTab(null)}>
+                <X size={20} color={COLORS.textMuted} />
               </Pressable>
             </View>
 
-            {drawerTab === 'beauty' && (
-              <ScrollView contentContainerStyle={styles.modalBody}>
+            {sheetTab === 'pro' && (
+              <ScrollView contentContainerStyle={styles.sheetBody}>
+                <View style={styles.section}>
+                  <View style={styles.sectionHead}>
+                    <Focus size={15} color={COLORS.amber} />
+                    <Text style={styles.rowLabel}>
+                      手动对焦 (MF) · {Math.round((settings.autoFocus ? telemetry.lensPosition : settings.focusDistance) * 100)}%
+                    </Text>
+                    <Switch
+                      value={!settings.autoFocus}
+                      onValueChange={(manual) =>
+                        applyCameraPatch({
+                          autoFocus: !manual,
+                          focusDistance: telemetry.lensPosition,
+                        })
+                      }
+                    />
+                  </View>
+                  <Slider
+                    minimumValue={0}
+                    maximumValue={1}
+                    step={0.01}
+                    value={settings.autoFocus ? telemetry.lensPosition : settings.focusDistance}
+                    minimumTrackTintColor={COLORS.amber}
+                    maximumTrackTintColor="#334155"
+                    thumbTintColor={COLORS.amber}
+                    onValueChange={(v) =>
+                      applyCameraPatch({ autoFocus: false, focusDistance: Number(v.toFixed(2)) })
+                    }
+                  />
+                </View>
+
+                <View style={styles.section}>
+                  <View style={styles.sectionHead}>
+                    <Grid3X3 size={15} color={COLORS.amber} />
+                    <Text style={styles.rowLabel}>构图参考线</Text>
+                  </View>
+                  <View style={styles.chipWrap}>
+                    {GUIDE_OPTIONS.map((g) => (
+                      <Chip
+                        key={g.id}
+                        selected={guideMode === g.id}
+                        onPress={() => setGuideMode(g.id)}
+                        style={styles.chip}
+                      >
+                        {g.label}
+                      </Chip>
+                    ))}
+                  </View>
+                </View>
+
+                <View style={styles.section}>
+                  <View style={styles.sectionHead}>
+                    <Aperture size={15} color={COLORS.cyan} />
+                    <Text style={styles.rowLabel}>当前物理镜头：{LENS_ZH[telemetry.activeLens] ?? telemetry.activeLens}</Text>
+                  </View>
+                  <Text style={styles.helperText}>
+                    设备支持变焦范围 {capabilities.zoomRange[0]}× – {capabilities.zoomRange[1]}× · 双指捏合可无极切换物理镜头 · 长按画面锁定 AE/AF · 常亮防息屏已开启。
+                  </Text>
+                </View>
+
+                <Button
+                  mode="outlined"
+                  icon={() => <Clapperboard size={16} color={COLORS.amber} />}
+                  onPress={() => {
+                    setSheetTab(null);
+                    void stopLanConnection();
+                    onSwitchToDirector();
+                  }}
+                >
+                  切换至无线移动导播台
+                </Button>
+              </ScrollView>
+            )}
+
+            {sheetTab === 'beauty' && (
+              <ScrollView contentContainerStyle={styles.sheetBody}>
                 <View style={styles.switchRow}>
-                  <Text style={styles.fieldLabel}>启用 Metal 美颜管线（拍照即刻生效）</Text>
-                  <Pressable
-                    style={[styles.togglePill, beauty.enabled && styles.togglePillOn]}
-                    onPress={() => applyBeautyPatch({ enabled: !beauty.enabled })}
-                  >
-                    <Text style={styles.togglePillText}>{beauty.enabled ? '已开启' : '已关闭'}</Text>
-                  </Pressable>
+                  <Text style={styles.rowLabel}>启用 Metal 美颜（拍照生效）</Text>
+                  <Switch
+                    value={beauty.enabled}
+                    onValueChange={(v) => applyBeautyPatch({ enabled: v })}
+                  />
                 </View>
-
-                <View style={styles.stepperBlock}>
-                  <Text style={styles.fieldLabel}>皮肤美白: {beauty.skinWhitening}</Text>
-                  <View style={styles.dialRow}>
-                    {[0, 20, 40, 60, 80, 100].map((v) => (
-                      <Pressable
-                        key={v}
-                        style={[
-                          styles.dialChip,
-                          beauty.skinWhitening === v && styles.dialChipActive,
-                        ]}
-                        onPress={() => applyBeautyPatch({ enabled: true, skinWhitening: v })}
-                      >
-                        <Text style={styles.dialChipText}>{v}</Text>
-                      </Pressable>
-                    ))}
-                  </View>
+                <View style={styles.section}>
+                  <Text style={styles.rowLabel}>皮肤美白：{beauty.skinWhitening}</Text>
+                  <Slider
+                    minimumValue={0}
+                    maximumValue={100}
+                    step={1}
+                    value={beauty.skinWhitening}
+                    minimumTrackTintColor={COLORS.cyan}
+                    maximumTrackTintColor="#334155"
+                    thumbTintColor={COLORS.cyan}
+                    onValueChange={(v) => applyBeautyPatch({ enabled: true, skinWhitening: Math.round(v) })}
+                  />
                 </View>
-
-                <View style={styles.stepperBlock}>
-                  <Text style={styles.fieldLabel}>保边磨皮: {beauty.skinSmoothing}</Text>
-                  <View style={styles.dialRow}>
-                    {[0, 20, 40, 60, 80, 100].map((v) => (
-                      <Pressable
-                        key={v}
-                        style={[
-                          styles.dialChip,
-                          beauty.skinSmoothing === v && styles.dialChipActive,
-                        ]}
-                        onPress={() => applyBeautyPatch({ enabled: true, skinSmoothing: v })}
-                      >
-                        <Text style={styles.dialChipText}>{v}</Text>
-                      </Pressable>
-                    ))}
-                  </View>
+                <View style={styles.section}>
+                  <Text style={styles.rowLabel}>保边磨皮：{beauty.skinSmoothing}</Text>
+                  <Slider
+                    minimumValue={0}
+                    maximumValue={100}
+                    step={1}
+                    value={beauty.skinSmoothing}
+                    minimumTrackTintColor={COLORS.cyan}
+                    maximumTrackTintColor="#334155"
+                    thumbTintColor={COLORS.cyan}
+                    onValueChange={(v) => applyBeautyPatch({ enabled: true, skinSmoothing: Math.round(v) })}
+                  />
                 </View>
-
-                <View style={styles.stepperBlock}>
-                  <Text style={styles.fieldLabel}>肤色冷暖: {beauty.warmth}</Text>
-                  <View style={styles.dialRow}>
-                    {[-20, -10, 0, 10, 20, 35].map((v) => (
-                      <Pressable
-                        key={v}
-                        style={[styles.dialChip, beauty.warmth === v && styles.dialChipActive]}
-                        onPress={() => applyBeautyPatch({ enabled: true, warmth: v })}
-                      >
-                        <Text style={styles.dialChipText}>{v > 0 ? `+${v}` : `${v}`}</Text>
-                      </Pressable>
-                    ))}
-                  </View>
+                <View style={styles.section}>
+                  <Text style={styles.rowLabel}>肤色冷暖：{beauty.warmth > 0 ? `+${beauty.warmth}` : beauty.warmth}</Text>
+                  <Slider
+                    minimumValue={-30}
+                    maximumValue={40}
+                    step={1}
+                    value={beauty.warmth}
+                    minimumTrackTintColor={COLORS.amber}
+                    maximumTrackTintColor="#334155"
+                    thumbTintColor={COLORS.amber}
+                    onValueChange={(v) => applyBeautyPatch({ enabled: true, warmth: Math.round(v) })}
+                  />
                 </View>
               </ScrollView>
             )}
 
-            {drawerTab === 'clips' && (
-              <ScrollView contentContainerStyle={styles.modalBody}>
+            {sheetTab === 'clips' && (
+              <ScrollView contentContainerStyle={styles.sheetBody}>
                 {clips.length === 0 ? (
-                  <Text style={styles.emptyText}>
-                    暂无录制素材。关闭面板后点击红色 REC 键录像或「拍照」键，素材会自动保存至系统相册与此处。
-                  </Text>
+                  <Text style={styles.emptyText}>暂无素材，拍照或录像后会同时存入系统相册和此处。</Text>
                 ) : (
-                  clips.map((clip) => (
-                    <View key={clip.filePath} style={styles.clipCard}>
-                      <View style={{ flex: 1, gap: 2 }}>
-                        <Text style={styles.clipName}>
-                          [{clip.type === 'video' ? '视频' : '照片'}] {clip.fileName}
-                        </Text>
-                        <Text style={styles.clipMeta}>
-                          {formatBytes(clip.sizeBytes)}
-                          {clip.type === 'video' && clip.durationSec > 0
-                            ? ` · ${clip.durationSec.toFixed(1)}s`
-                            : ''}
-                        </Text>
+                  <View style={styles.clipGrid}>
+                    {clips.map((c) => (
+                      <View key={c.filePath} style={styles.clipTile}>
+                        {thumbMap[c.filePath] ? (
+                          <Image source={{ uri: thumbMap[c.filePath] }} style={styles.clipThumb} />
+                        ) : (
+                          <View style={[styles.clipThumb, styles.center]}>
+                            <Film size={24} color={COLORS.textDim} />
+                          </View>
+                        )}
+                        <View style={styles.clipFooter}>
+                          <Text style={styles.clipLabel} numberOfLines={1}>
+                            {c.type === 'video' ? `${c.durationSec.toFixed(1)}s` : '照片'} · {formatBytes(c.sizeBytes)}
+                          </Text>
+                          <Pressable
+                            onPress={() =>
+                              Alert.alert('删除素材', `确定删除 ${c.fileName}？`, [
+                                { text: '取消', style: 'cancel' },
+                                {
+                                  text: '删除',
+                                  style: 'destructive',
+                                  onPress: () =>
+                                    void CineCameraBridge.deleteRecordedClip(c.filePath).then(refreshClips),
+                                },
+                              ])
+                            }
+                          >
+                            <Trash2 size={15} color={COLORS.red} />
+                          </Pressable>
+                        </View>
                       </View>
-                      <Pressable
-                        style={styles.deleteBtn}
-                        onPress={() => {
-                          Alert.alert('删除素材', `确认删除 ${clip.fileName}？`, [
-                            { text: '取消', style: 'cancel' },
-                            {
-                              text: '删除',
-                              style: 'destructive',
-                              onPress: () => {
-                                void CineCameraBridge.deleteRecordedClip(clip.filePath).then(() =>
-                                  refreshClips()
-                                );
-                              },
-                            },
-                          ]);
-                        }}
-                      >
-                        <Text style={styles.deleteBtnText}>删除</Text>
-                      </Pressable>
-                    </View>
-                  ))
+                    ))}
+                  </View>
                 )}
               </ScrollView>
             )}
 
-            {drawerTab === 'lan' && (
-              <ScrollView contentContainerStyle={styles.modalBody}>
-                <Text style={styles.fieldHint}>
-                  确保手机与电脑连接同一 Wi-Fi 或同一手机热点。可直接点击下方「扫码连接」扫描桌面导播台二维码。
+            {sheetTab === 'lan' && (
+              <ScrollView contentContainerStyle={styles.sheetBody}>
+                <Text style={styles.helperText}>
+                  手机与电脑连接同一 Wi-Fi 或热点。点击「扫码配对」直接扫描桌面导播台二维码即可一键接入低延迟推流。
                 </Text>
-
-                <Text style={styles.fieldLabel}>导播台信令地址 (WebSocket)</Text>
                 <TextInput
-                  style={styles.input}
+                  mode="outlined"
+                  label="桌面导播台地址 (WebSocket)"
                   value={wsUrl}
                   onChangeText={setWsUrl}
                   autoCapitalize="none"
                   autoCorrect={false}
-                  placeholder="ws://192.168.x.x:9876/ws"
-                  placeholderTextColor="#64748b"
+                  dense
                 />
-
-                <View style={styles.inputPair}>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.fieldLabel}>本机位名称</Text>
-                    <TextInput
-                      style={styles.input}
-                      value={camName}
-                      onChangeText={setCamName}
-                      placeholder="iPhone A-Cam"
-                      placeholderTextColor="#64748b"
-                    />
-                  </View>
-                  <View style={{ width: 120 }}>
-                    <Text style={styles.fieldLabel}>配对 Token (可选)</Text>
-                    <TextInput
-                      style={styles.input}
-                      value={lanToken}
-                      onChangeText={setLanToken}
-                      autoCapitalize="none"
-                      autoCorrect={false}
-                      placeholder="留空或扫码"
-                      placeholderTextColor="#64748b"
-                    />
-                  </View>
+                <View style={{ flexDirection: 'row', gap: 10 }}>
+                  <TextInput
+                    mode="outlined"
+                    label="机位名称"
+                    value={camName}
+                    onChangeText={setCamName}
+                    style={{ flex: 1 }}
+                    dense
+                  />
+                  <TextInput
+                    mode="outlined"
+                    label="Token"
+                    value={lanToken}
+                    onChangeText={setLanToken}
+                    autoCapitalize="none"
+                    style={{ width: 116 }}
+                    dense
+                  />
                 </View>
-
-                <View style={styles.lanActionRow}>
-                  <Pressable style={styles.qrLaunchBtn} onPress={handleToggleQrScan}>
-                    <Text style={styles.lanBtnText}>扫码自动连接</Text>
-                  </Pressable>
-                  <Pressable
-                    style={[
-                      styles.lanConnectBtn,
-                      lanStatus === 'connected' && styles.lanDisconnectBtn,
-                    ]}
+                <View style={{ flexDirection: 'row', gap: 10, marginTop: 4 }}>
+                  <Button
+                    mode="outlined"
+                    icon={() => <QrCode size={16} color={COLORS.amber} />}
+                    onPress={handleToggleQrScan}
+                    style={{ flex: 1 }}
+                  >
+                    扫码配对
+                  </Button>
+                  <Button
+                    mode="contained"
+                    buttonColor={lanStatus === 'connected' ? COLORS.redDark : COLORS.amber}
+                    textColor={lanStatus === 'connected' ? '#fff' : '#000'}
+                    icon={() =>
+                      lanStatus === 'connected' ? (
+                        <X size={16} color="#fff" />
+                      ) : (
+                        <Check size={16} color="#000" />
+                      )
+                    }
                     onPress={() => {
                       if (lanStatus === 'connected' || lanStatus === 'connecting') {
                         void stopLanConnection();
@@ -1422,19 +1686,14 @@ export const CameraScreen: React.FC<{ onSwitchToDirector: () => void }> = ({
                         connectToDirector(wsUrl);
                       }
                     }}
+                    style={{ flex: 1 }}
                   >
-                    <Text style={styles.lanBtnText}>
-                      {lanStatus === 'connected'
-                        ? '断开导播台'
-                        : lanStatus === 'connecting'
-                          ? '连接中…'
-                          : '立即连接推流'}
-                    </Text>
-                  </Pressable>
+                    {lanStatus === 'connected' ? '断开连接' : '连接推流'}
+                  </Button>
                 </View>
               </ScrollView>
             )}
-          </View>
+          </Surface>
         </View>
       </Modal>
     </View>
@@ -1442,701 +1701,110 @@ export const CameraScreen: React.FC<{ onSwitchToDirector: () => void }> = ({
 };
 
 const styles = StyleSheet.create({
-  root: {
-    flex: 1,
-    backgroundColor: '#000000',
-    borderWidth: 3,
-  },
-  centerBox: {
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  gridLineH: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    height: StyleSheet.hairlineWidth,
-    backgroundColor: 'rgba(255,255,255,0.35)',
-  },
-  gridLineV: {
-    position: 'absolute',
-    top: 0,
-    bottom: 0,
-    width: StyleSheet.hairlineWidth,
-    backgroundColor: 'rgba(255,255,255,0.35)',
-  },
-  safeAreaBox: {
-    width: '80%',
-    height: '76%',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.35)',
-  },
-  crosshairH: {
-    position: 'absolute',
-    width: 28,
-    height: 1.5,
-    backgroundColor: 'rgba(245,158,11,0.85)',
-  },
-  crosshairV: {
-    position: 'absolute',
-    width: 1.5,
-    height: 28,
-    backgroundColor: 'rgba(245,158,11,0.85)',
-  },
-  scopeBar: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    backgroundColor: 'rgba(0,0,0,0.68)',
-  },
-  verticalGuideFrame: {
-    width: '48%',
-    height: '82%',
-    borderWidth: 1.5,
-    borderColor: 'rgba(56,189,248,0.65)',
-  },
-  focusReticle: {
-    position: 'absolute',
-    width: 68,
-    height: 68,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  reticleCorner: {
-    position: 'absolute',
-    width: 14,
-    height: 14,
-    borderColor: '#f59e0b',
-  },
+  root: { flex: 1, backgroundColor: '#000', borderWidth: 3 },
+  center: { alignItems: 'center', justifyContent: 'center' },
+  gridH: { position: 'absolute', left: 0, right: 0, height: StyleSheet.hairlineWidth, backgroundColor: 'rgba(255,255,255,0.32)' },
+  gridV: { position: 'absolute', top: 0, bottom: 0, width: StyleSheet.hairlineWidth, backgroundColor: 'rgba(255,255,255,0.32)' },
+  safeFrame: { width: '80%', height: '76%', borderWidth: 1, borderColor: 'rgba(255,255,255,0.3)' },
+  crossH: { position: 'absolute', width: 24, height: 1.5, backgroundColor: 'rgba(245,158,11,0.8)' },
+  crossV: { position: 'absolute', width: 1.5, height: 24, backgroundColor: 'rgba(245,158,11,0.8)' },
+  scopeMask: { position: 'absolute', left: 0, right: 0, backgroundColor: 'rgba(0,0,0,0.68)' },
+  vertFrame: { width: '50%', height: '82%', borderWidth: 1.5, borderColor: 'rgba(56,189,248,0.65)' },
+  reticle: { position: 'absolute', width: 68, height: 68 },
+  rc: { position: 'absolute', width: 14, height: 14, borderColor: COLORS.amber },
+  rcLocked: { borderColor: '#fbbf24', borderWidth: 0 },
   rcTL: { top: 0, left: 0, borderTopWidth: 2, borderLeftWidth: 2 },
   rcTR: { top: 0, right: 0, borderTopWidth: 2, borderRightWidth: 2 },
   rcBL: { bottom: 0, left: 0, borderBottomWidth: 2, borderLeftWidth: 2 },
   rcBR: { bottom: 0, right: 0, borderBottomWidth: 2, borderRightWidth: 2 },
-  reticleText: {
-    color: '#f59e0b',
-    fontSize: 10,
-    fontWeight: '800',
-    letterSpacing: 1,
-  },
-  qrFrame: {
-    width: 220,
-    height: 220,
-    backgroundColor: 'rgba(0,0,0,0.12)',
-  },
-  qrHint: {
-    marginTop: 14,
-    color: '#f8fafc',
-    fontSize: 13,
-    fontWeight: '700',
-    backgroundColor: 'rgba(7,9,13,0.78)',
-    paddingHorizontal: 14,
-    paddingVertical: 6,
-    borderRadius: 999,
-    overflow: 'hidden',
-  },
-  shutterFlashOverlay: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
-    backgroundColor: 'rgba(255,255,255,0.65)',
-  },
-  permissionOverlay: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
-    backgroundColor: 'rgba(7,9,13,0.92)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 28,
-    gap: 12,
-    zIndex: 50,
-  },
-  permissionTitle: {
-    color: '#f8fafc',
-    fontSize: 18,
-    fontWeight: '800',
-    textAlign: 'center',
-  },
-  permissionSub: {
-    color: '#94a3b8',
-    fontSize: 13,
-    textAlign: 'center',
-    lineHeight: 20,
-  },
-  permissionBtn: {
-    marginTop: 8,
-    backgroundColor: '#f59e0b',
-    paddingHorizontal: 22,
-    paddingVertical: 11,
-    borderRadius: 10,
-  },
-  permissionBtnText: {
-    color: '#07090d',
-    fontSize: 14,
-    fontWeight: '800',
-  },
-  topHudWrap: {
-    position: 'absolute',
-    top: Platform.OS === 'ios' ? 46 : 12,
-    left: 10,
-    right: 10,
-    gap: 6,
-    zIndex: 20,
-  },
-  topHudBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingVertical: 4,
-    paddingHorizontal: 6,
-    backgroundColor: 'rgba(7,9,13,0.78)',
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: 'rgba(148,163,184,0.22)',
-  },
-  paramCell: {
-    minWidth: 62,
-    paddingHorizontal: 9,
-    paddingVertical: 5,
-    borderRadius: 7,
-    alignItems: 'center',
-    backgroundColor: 'rgba(15,23,42,0.55)',
-  },
-  paramCellActive: {
-    backgroundColor: 'rgba(245,158,11,0.24)',
-    borderWidth: 1,
-    borderColor: '#f59e0b',
-  },
-  paramLabel: {
-    color: '#94a3b8',
-    fontSize: 9,
-    fontWeight: '800',
-    letterSpacing: 0.6,
-  },
-  paramValue: {
-    color: '#f8fafc',
-    fontSize: 13,
-    fontWeight: '800',
-    fontVariant: ['tabular-nums'],
-  },
-  paramManual: {
-    color: '#fbbf24',
-  },
-  subStatusRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    backgroundColor: 'rgba(7,9,13,0.7)',
-    borderRadius: 8,
-  },
-  tcBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
-    backgroundColor: 'rgba(15,23,42,0.85)',
-  },
-  tcBadgeRec: {
-    backgroundColor: 'rgba(153,27,27,0.88)',
-  },
-  recDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 4,
-    backgroundColor: '#64748b',
-  },
-  recDotLive: {
-    backgroundColor: '#ef4444',
-  },
-  tcText: {
-    color: '#e2e8f0',
-    fontSize: 12,
-    fontWeight: '800',
-    fontVariant: ['tabular-nums'],
-    letterSpacing: 0.5,
-  },
-  tcTextRec: {
-    color: '#ffffff',
-  },
-  vuWrap: {
-    flex: 1,
-    maxWidth: 120,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  vuLabel: {
-    color: '#94a3b8',
-    fontSize: 9,
-    fontWeight: '800',
-  },
-  vuTrack: {
-    flex: 1,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: 'rgba(51,65,85,0.8)',
-    overflow: 'hidden',
-  },
-  vuFill: {
-    height: '100%',
-    borderRadius: 3,
-  },
-  sysBadges: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  tallyPill: {
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 4,
-  },
-  tallyPgm: {
-    backgroundColor: '#dc2626',
-  },
-  tallyPvw: {
-    backgroundColor: '#16a34a',
-  },
-  tallyPillText: {
-    color: '#ffffff',
-    fontSize: 10,
-    fontWeight: '900',
-  },
-  sysText: {
-    color: '#cbd5e1',
-    fontSize: 11,
-    fontWeight: '700',
-    fontVariant: ['tabular-nums'],
-  },
-  sysTextCyan: {
-    color: '#38bdf8',
-    fontSize: 11,
-    fontWeight: '800',
-  },
-  dialTray: {
-    backgroundColor: 'rgba(7,9,13,0.88)',
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: 'rgba(245,158,11,0.45)',
-    padding: 8,
-  },
-  dialRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  dialChip: {
-    paddingHorizontal: 11,
-    paddingVertical: 7,
-    borderRadius: 7,
-    backgroundColor: '#161e2e',
-    borderWidth: 1,
-    borderColor: '#334155',
-  },
-  dialChipActive: {
-    backgroundColor: '#78350f',
-    borderColor: '#f59e0b',
-  },
-  dialChipText: {
-    color: '#f8fafc',
-    fontSize: 12,
-    fontWeight: '700',
-    fontVariant: ['tabular-nums'],
-  },
-  toastBanner: {
-    position: 'absolute',
-    alignSelf: 'center',
-    top: '44%',
-    backgroundColor: 'rgba(7,9,13,0.86)',
-    borderWidth: 1,
-    borderColor: 'rgba(245,158,11,0.55)',
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 999,
-    zIndex: 30,
-  },
-  toastText: {
-    color: '#f8fafc',
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  bottomDeck: {
-    position: 'absolute',
-    left: 10,
-    right: 10,
-    bottom: Platform.OS === 'ios' ? 24 : 12,
-    gap: 8,
-    zIndex: 20,
-  },
-  mfBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    backgroundColor: 'rgba(7,9,13,0.82)',
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: 'rgba(245,158,11,0.45)',
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-  },
-  mfLabel: {
-    color: '#fbbf24',
-    fontSize: 11,
-    fontWeight: '800',
-    minWidth: 54,
-    fontVariant: ['tabular-nums'],
-  },
-  mfSteps: {
-    flex: 1,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    gap: 4,
-  },
-  mfTick: {
-    flex: 1,
-    paddingVertical: 5,
-    borderRadius: 5,
-    alignItems: 'center',
-    backgroundColor: '#1e293b',
-  },
-  mfTickActive: {
-    backgroundColor: '#f59e0b',
-  },
-  mfTickText: {
-    color: '#f8fafc',
-    fontSize: 10,
-    fontWeight: '800',
-  },
-  mfAutoBtn: {
-    paddingHorizontal: 9,
-    paddingVertical: 5,
-    borderRadius: 6,
-    backgroundColor: '#1e293b',
-  },
-  mfAutoBtnActive: {
-    backgroundColor: '#2563eb',
-  },
-  mfAutoText: {
-    color: '#ffffff',
-    fontSize: 11,
-    fontWeight: '800',
-  },
-  lensZoomRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  lensGroup: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    backgroundColor: 'rgba(7,9,13,0.75)',
-    padding: 4,
-    borderRadius: 999,
-  },
-  lensPill: {
-    paddingHorizontal: 11,
-    paddingVertical: 6,
-    borderRadius: 999,
-  },
-  lensPillActive: {
-    backgroundColor: '#f59e0b',
-  },
-  lensPillText: {
-    color: '#cbd5e1',
-    fontSize: 11,
-    fontWeight: '800',
-  },
-  lensPillTextActive: {
-    color: '#07090d',
-  },
-  zoomGroup: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: 'rgba(7,9,13,0.75)',
-    padding: 4,
-    borderRadius: 999,
-  },
-  zoomPill: {
-    paddingHorizontal: 8,
-    paddingVertical: 5,
-    borderRadius: 999,
-  },
-  zoomPillActive: {
-    backgroundColor: 'rgba(248,250,252,0.22)',
-  },
-  zoomPillText: {
-    color: '#e2e8f0',
-    fontSize: 10,
-    fontWeight: '800',
-  },
-  transportRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-    backgroundColor: 'rgba(7,9,13,0.82)',
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: 'rgba(148,163,184,0.2)',
-    paddingHorizontal: 10,
-    paddingVertical: 10,
-  },
-  toolGroup: {
-    flex: 1,
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 5,
-    justifyContent: 'center',
-  },
-  toolBtn: {
-    backgroundColor: 'rgba(30,41,59,0.9)',
-    borderWidth: 1,
-    borderColor: '#334155',
-    borderRadius: 8,
-    paddingHorizontal: 8,
-    paddingVertical: 7,
-  },
-  toolBtnAmber: {
-    backgroundColor: '#78350f',
-    borderColor: '#f59e0b',
-  },
-  toolBtnCyan: {
-    backgroundColor: '#0369a1',
-    borderColor: '#38bdf8',
-  },
-  toolBtnBlue: {
-    backgroundColor: '#1e3a8a',
-    borderColor: '#3b82f6',
-  },
-  toolBtnGreen: {
-    backgroundColor: '#14532d',
-    borderColor: '#22c55e',
-  },
-  toolBtnDirector: {
-    backgroundColor: '#312e81',
-    borderWidth: 1,
-    borderColor: '#6366f1',
-    borderRadius: 8,
-    paddingHorizontal: 8,
-    paddingVertical: 7,
-  },
-  toolBtnText: {
-    color: '#f8fafc',
-    fontSize: 10,
-    fontWeight: '800',
-  },
-  shutterCluster: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  photoBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    borderWidth: 2,
-    borderColor: '#e2e8f0',
-    backgroundColor: 'rgba(15,23,42,0.85)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  photoBtnText: {
-    color: '#f8fafc',
-    fontSize: 11,
-    fontWeight: '800',
-  },
-  recRing: {
-    width: 66,
-    height: 66,
-    borderRadius: 33,
-    borderWidth: 3.5,
-    borderColor: '#f8fafc',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(0,0,0,0.35)',
-  },
-  recRingActive: {
-    borderColor: '#ef4444',
-  },
-  recCore: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: '#dc2626',
-  },
-  recCoreStop: {
-    width: 26,
-    height: 26,
-    borderRadius: 6,
-    backgroundColor: '#ef4444',
-  },
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.65)',
-    justifyContent: 'flex-end',
-  },
-  modalSheet: {
-    maxHeight: '72%',
-    backgroundColor: '#0c1018',
-    borderTopLeftRadius: 18,
-    borderTopRightRadius: 18,
-    borderTopWidth: 1,
-    borderColor: '#263248',
-    paddingBottom: Platform.OS === 'ios' ? 28 : 16,
-  },
-  modalHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    borderBottomWidth: 1,
-    borderColor: '#1e293b',
-  },
-  modalTitle: {
-    color: '#f8fafc',
-    fontSize: 14,
-    fontWeight: '800',
-  },
-  modalCloseBtn: {
-    backgroundColor: '#1e293b',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 8,
-  },
-  modalCloseText: {
-    color: '#fbbf24',
-    fontSize: 12,
-    fontWeight: '800',
-  },
-  modalBody: {
-    padding: 16,
-    gap: 14,
-  },
-  switchRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  togglePill: {
-    paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: 999,
-    backgroundColor: '#1e293b',
-    borderWidth: 1,
-    borderColor: '#334155',
-  },
-  togglePillOn: {
-    backgroundColor: '#0369a1',
-    borderColor: '#38bdf8',
-  },
-  togglePillText: {
-    color: '#f8fafc',
-    fontSize: 12,
-    fontWeight: '800',
-  },
-  stepperBlock: {
-    gap: 8,
-  },
-  fieldLabel: {
-    color: '#cbd5e1',
-    fontSize: 12,
-    fontWeight: '700',
-    marginBottom: 4,
-  },
-  fieldHint: {
-    color: '#94a3b8',
-    fontSize: 12,
-    lineHeight: 18,
-  },
-  emptyText: {
-    color: '#94a3b8',
-    fontSize: 13,
-    lineHeight: 20,
-    textAlign: 'center',
-    paddingVertical: 20,
-  },
-  clipCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    backgroundColor: '#131a27',
-    borderWidth: 1,
-    borderColor: '#233047',
-    borderRadius: 10,
-    padding: 12,
-  },
-  clipName: {
-    color: '#f8fafc',
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  clipMeta: {
-    color: '#94a3b8',
-    fontSize: 11,
-  },
-  deleteBtn: {
-    backgroundColor: '#7f1d1d',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 6,
-  },
-  deleteBtnText: {
-    color: '#fecaca',
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  input: {
-    backgroundColor: '#070a10',
-    borderWidth: 1,
-    borderColor: '#334155',
-    borderRadius: 8,
-    color: '#f8fafc',
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 13,
-  },
-  inputPair: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  lanActionRow: {
-    flexDirection: 'row',
-    gap: 10,
-    marginTop: 4,
-  },
-  qrLaunchBtn: {
-    flex: 1,
-    backgroundColor: '#b45309',
-    paddingVertical: 12,
-    borderRadius: 10,
-    alignItems: 'center',
-  },
-  lanConnectBtn: {
-    flex: 1,
-    backgroundColor: '#2563eb',
-    paddingVertical: 12,
-    borderRadius: 10,
-    alignItems: 'center',
-  },
-  lanDisconnectBtn: {
-    backgroundColor: '#dc2626',
-  },
-  lanBtnText: {
-    color: '#ffffff',
-    fontSize: 13,
-    fontWeight: '800',
-  },
+  qrFrame: { width: 220, height: 220, backgroundColor: 'rgba(0,0,0,0.1)' },
+  qrTip: { marginTop: 14, color: '#fff', fontSize: 13, fontWeight: '700', backgroundColor: 'rgba(0,0,0,0.75)', paddingHorizontal: 14, paddingVertical: 6, borderRadius: 999, overflow: 'hidden' },
+  flashOverlay: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, backgroundColor: 'rgba(255,255,255,0.65)' },
+  permOverlay: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, backgroundColor: 'rgba(7,9,13,0.94)', alignItems: 'center', justifyContent: 'center', padding: 32, gap: 12, zIndex: 50 },
+  permTitle: { color: COLORS.text, fontSize: 18, fontWeight: '700' },
+  permSub: { color: COLORS.textMuted, fontSize: 13, textAlign: 'center', lineHeight: 20 },
+
+  topArea: { position: 'absolute', top: 0, left: 10, right: 10, gap: 8, zIndex: 20 },
+  topBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 },
+  topChip: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: COLORS.surfaceGlass, paddingHorizontal: 10, paddingVertical: 7, borderRadius: 999, borderWidth: 1, borderColor: COLORS.border },
+  topChipText: { color: COLORS.text, fontSize: 12, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  recPill: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: 'rgba(185,28,28,0.92)', paddingHorizontal: 11, paddingVertical: 6, borderRadius: 999 },
+  recDotLive: { width: 8, height: 8, borderRadius: 4, backgroundColor: '#fff' },
+  recPillText: { color: '#fff', fontSize: 12, fontWeight: '800', fontVariant: ['tabular-nums'] },
+  topCenter: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  badgePill: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999 },
+  badgePillText: { color: '#fff', fontSize: 10, fontWeight: '800' },
+  topIcons: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  iconCircle: { width: 33, height: 33, borderRadius: 17, backgroundColor: COLORS.surfaceGlass, borderWidth: 1, borderColor: COLORS.border, alignItems: 'center', justifyContent: 'center' },
+  iconCircleAmber: { backgroundColor: COLORS.amber, borderColor: COLORS.amber },
+  iconCircleCyan: { borderColor: COLORS.cyan },
+  directorIconBtn: { width: 33, height: 33, borderRadius: 17, backgroundColor: 'rgba(79,70,229,0.9)', alignItems: 'center', justifyContent: 'center' },
+
+  proStripWrap: { backgroundColor: COLORS.surfaceGlass, borderRadius: 12, borderWidth: 1, borderColor: COLORS.border, overflow: 'hidden' },
+  proStrip: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 6, paddingVertical: 5, gap: 4 },
+  proCell: { paddingHorizontal: 9, paddingVertical: 3, borderRadius: 8, alignItems: 'center' },
+  proCellActive: { backgroundColor: COLORS.amberSoft },
+  proLabel: { color: COLORS.textMuted, fontSize: 9, fontWeight: '700', letterSpacing: 0.4 },
+  proVal: { color: COLORS.text, fontSize: 12, fontWeight: '800', fontVariant: ['tabular-nums'] },
+  proValManual: { color: COLORS.amber },
+  metaDivider: { width: 1, height: 22, backgroundColor: COLORS.border, marginHorizontal: 4 },
+  sysMini: { flexDirection: 'row', alignItems: 'center', gap: 3, paddingHorizontal: 4 },
+  sysMiniText: { color: COLORS.textMuted, fontSize: 11, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  vuSlimTrack: { height: 2.5, backgroundColor: 'rgba(255,255,255,0.08)' },
+  vuSlimFill: { height: '100%' },
+
+  zoomFloatBadge: { position: 'absolute', alignSelf: 'center', top: '42%', backgroundColor: 'rgba(0,0,0,0.68)', paddingHorizontal: 14, paddingVertical: 6, borderRadius: 999, borderWidth: 1, borderColor: 'rgba(245,158,11,0.5)' },
+  zoomFloatText: { color: COLORS.amber, fontSize: 13, fontWeight: '800', fontVariant: ['tabular-nums'] },
+  toast: { position: 'absolute', alignSelf: 'center', top: '50%', backgroundColor: 'rgba(14,17,22,0.9)', paddingHorizontal: 14, paddingVertical: 8, borderRadius: 999, borderWidth: 1, borderColor: COLORS.border, zIndex: 40 },
+  toastText: { color: COLORS.text, fontSize: 12, fontWeight: '700' },
+
+  bottomArea: { position: 'absolute', left: 0, right: 0, bottom: 0, gap: 10, paddingHorizontal: 18, zIndex: 20, backgroundColor: 'rgba(0,0,0,0.34)', paddingTop: 10 },
+  zoomRow: { alignItems: 'center' },
+  zoomPillContainer: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: 'rgba(0,0,0,0.5)', padding: 4, borderRadius: 999, borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)' },
+  zoomBtn: { minWidth: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 },
+  zoomBtnActive: { backgroundColor: 'rgba(255,255,255,0.2)', borderWidth: 1, borderColor: COLORS.amber },
+  zoomBtnText: { color: '#fff', fontSize: 11, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  zoomBtnTextActive: { color: COLORS.amber, fontSize: 12, fontWeight: '800' },
+
+  modeRow: { flexDirection: 'row', justifyContent: 'center', gap: 28 },
+  modeBtn: { alignItems: 'center', gap: 4, paddingVertical: 2 },
+  modeText: { color: COLORS.textMuted, fontSize: 13, fontWeight: '700', letterSpacing: 1 },
+  modeTextActive: { color: COLORS.amber },
+  modeDot: { width: 5, height: 5, borderRadius: 2.5, backgroundColor: COLORS.amber },
+
+  shutterRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 8 },
+  thumbBtn: { width: 52, height: 52, borderRadius: 12, overflow: 'hidden', backgroundColor: 'rgba(255,255,255,0.12)', borderWidth: 1.5, borderColor: 'rgba(255,255,255,0.28)' },
+  thumbInner: { width: '100%', height: '100%', alignItems: 'center', justifyContent: 'center' },
+  thumbImg: { width: '100%', height: '100%' },
+  thumbCount: { position: 'absolute', right: 3, bottom: 3, backgroundColor: 'rgba(0,0,0,0.75)', borderRadius: 99, paddingHorizontal: 5, paddingVertical: 1 },
+  thumbCountText: { color: '#fff', fontSize: 9, fontWeight: '800' },
+  shutterOuter: { width: 76, height: 76, borderRadius: 38, borderWidth: 4, borderColor: '#fff', alignItems: 'center', justifyContent: 'center' },
+  shutterInner: { width: 60, height: 60, borderRadius: 30 },
+  shutterPhoto: { backgroundColor: '#fff' },
+  shutterVideo: { backgroundColor: COLORS.redDark },
+  shutterRecording: { width: 30, height: 30, borderRadius: 7, backgroundColor: COLORS.red },
+  rightCluster: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  miniCircle: { width: 36, height: 36, borderRadius: 18, backgroundColor: COLORS.surfaceGlass, borderWidth: 1, borderColor: COLORS.border, alignItems: 'center', justifyContent: 'center' },
+  miniCircleCyan: { backgroundColor: COLORS.cyan, borderColor: COLORS.cyan },
+  flipBtn: { width: 50, height: 50, borderRadius: 25, backgroundColor: 'rgba(255,255,255,0.14)', borderWidth: 1, borderColor: COLORS.border, alignItems: 'center', justifyContent: 'center' },
+
+  sheetOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.58)', justifyContent: 'flex-end' },
+  sheet: { backgroundColor: COLORS.surface, borderTopLeftRadius: 22, borderTopRightRadius: 22, paddingHorizontal: 18, paddingTop: 10, borderTopWidth: 1, borderColor: COLORS.border },
+  sheetHandle: { width: 38, height: 4, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.22)', alignSelf: 'center', marginBottom: 12 },
+  sheetHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 },
+  sheetTitle: { color: COLORS.text, fontSize: 15, fontWeight: '800' },
+  sheetBody: { gap: 16, paddingBottom: 12 },
+  section: { gap: 8 },
+  sectionHead: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  rowLabel: { color: COLORS.text, fontSize: 13, fontWeight: '600', flex: 1 },
+  switchRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  chipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  chip: { backgroundColor: COLORS.surfaceHigh },
+  helperText: { color: COLORS.textMuted, fontSize: 12, lineHeight: 18 },
+  emptyText: { color: COLORS.textMuted, fontSize: 13, textAlign: 'center', paddingVertical: 24 },
+  clipGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  clipTile: { width: '48%', backgroundColor: COLORS.surfaceHigh, borderRadius: 12, overflow: 'hidden', borderWidth: 1, borderColor: COLORS.border },
+  clipThumb: { width: '100%', height: 112, backgroundColor: '#090c12' },
+  clipFooter: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 8, paddingVertical: 7 },
+  clipLabel: { color: COLORS.textMuted, fontSize: 11, fontWeight: '600', flex: 1 },
 });

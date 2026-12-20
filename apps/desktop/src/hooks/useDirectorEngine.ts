@@ -13,6 +13,10 @@ import {
   type CineMessage,
   type CompositeConfig,
   type CompositeLayoutPreset,
+  type DirectorCommandMessage,
+  type DirectorMultiviewLayout,
+  type DirectorSourceSummary,
+  type DirectorStateMessage,
   type MasterOutputProfile,
   type MasterOutputProfileId,
   type RecordingMode,
@@ -43,6 +47,50 @@ function buildCssBeautyFilter(beauty: BeautySettings): string {
   return `brightness(${bright.toFixed(2)}) contrast(${contrast.toFixed(2)}) saturate(${saturate.toFixed(2)})`;
 }
 
+function computeMultiviewGrid(count: number): { cols: number; rows: number } {
+  if (count <= 1) return { cols: 1, rows: 1 };
+  if (count === 2) return { cols: 2, rows: 1 };
+  if (count <= 4) return { cols: 2, rows: 2 };
+  if (count <= 6) return { cols: 3, rows: 2 };
+  return { cols: 3, rows: 3 };
+}
+
+function drawCoverImage(
+  ctx: CanvasRenderingContext2D,
+  el: HTMLVideoElement | HTMLCanvasElement,
+  srcW: number,
+  srcH: number,
+  dx: number,
+  dy: number,
+  dw: number,
+  dh: number
+): void {
+  if (srcW <= 0 || srcH <= 0 || dw <= 0 || dh <= 0) return;
+  const srcRatio = srcW / srcH;
+  const dstRatio = dw / dh;
+  let sx = 0;
+  let sy = 0;
+  let sw = srcW;
+  let sh = srcH;
+  if (srcRatio > dstRatio) {
+    sw = srcH * dstRatio;
+    sx = (srcW - sw) / 2;
+  } else {
+    sh = srcW / dstRatio;
+    sy = (srcH - sh) / 2;
+  }
+  ctx.drawImage(el, sx, sy, sw, sh, dx, dy, dw, dh);
+}
+
+function buildSourceKind(feed: ActiveVideoFeed): DirectorSourceSummary['kind'] {
+  if (feed.device.id.startsWith('demo-')) return 'demo';
+  if (feed.device.id.startsWith('local-webcam') || feed.device.id.startsWith('local-')) {
+    return feed.device.sourceKind === 'screen' ? 'screen' : 'local';
+  }
+  if (feed.device.sourceKind === 'screen') return 'screen';
+  return 'phone';
+}
+
 export function useDirectorEngine() {
   const [systemInfo, setSystemInfo] = useState<DesktopSystemInfo | null>(null);
   const [feeds, setFeeds] = useState<ActiveVideoFeed[]>([]);
@@ -69,10 +117,20 @@ export function useDirectorEngine() {
 
   const pgmCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const pvwCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const multiviewCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const pgmMonitorStreamRef = useRef<MediaStream | null>(null);
+  const mvMonitorStreamRef = useRef<MediaStream | null>(null);
   const audioMixerRef = useRef<BroadcastAudioMixer | null>(null);
   const audioChannelsRef = useRef<Record<string, AudioChannelState>>({});
   const feedsRef = useRef<ActiveVideoFeed[]>([]);
   const peersRef = useRef<Map<string, RTCPeerConnection>>(new Map());
+  const monitorPeersRef = useRef<Map<string, RTCPeerConnection>>(new Map());
+  const directorIdsRef = useRef<Set<string>>(new Set());
+  const [directorCount, setDirectorCount] = useState(0);
+  const [monitorStreamIds, setMonitorStreamIds] = useState<{
+    programStreamId: string | null;
+    multiviewStreamId: string | null;
+  }>({ programStreamId: null, multiviewStreamId: null });
   const recordersRef = useRef<Array<{ trackId: string; mr: MediaRecorder }>>([]);
   const switchTimelineRef = useRef<SwitchTimelineRecorder | null>(null);
   audioChannelsRef.current = audioChannels;
@@ -156,7 +214,110 @@ export function useDirectorEngine() {
         pc.close();
       }
       peersRef.current.clear();
+      for (const pc of monitorPeersRef.current.values()) {
+        pc.close();
+      }
+      monitorPeersRef.current.clear();
+      pgmMonitorStreamRef.current?.getTracks().forEach((t) => t.stop());
+      mvMonitorStreamRef.current?.getTracks().forEach((t) => t.stop());
+      pgmMonitorStreamRef.current = null;
+      mvMonitorStreamRef.current = null;
     };
+  }, []);
+
+  // Latest-state/callback ref so WebSocket signal handlers never hit stale closures
+  const latestRef = useRef<{
+    directorId: string;
+    directorName: string;
+    programId: string;
+    previewId: string;
+    recordingMode: RecordingMode;
+    compositePreset: CompositeLayoutPreset;
+    isRecording: boolean;
+    masterProfileLabel: string;
+    statusMessage: string;
+    monitor: { programStreamId: string | null; multiviewStreamId: string | null };
+    triggerSwitch: (transition?: TransitionType, explicitTargetId?: string) => void;
+    setPreviewId: (id: string) => void;
+    setSelectedControlId: (id: string) => void;
+    setRecordingMode: (m: RecordingMode) => void;
+    setComposite: React.Dispatch<React.SetStateAction<CompositeConfig>>;
+    toggleRecording: () => Promise<void>;
+    capturePhotoFromDevice: (deviceId: string) => Promise<void>;
+    syncAllCamerasToProfile: () => Promise<void>;
+    emitDirectorStateNow: () => void;
+  }>({
+    directorId: 'director-desktop',
+    directorName: 'CineLAN Desktop',
+    programId: '',
+    previewId: '',
+    recordingMode: 'switch-pgm',
+    compositePreset: 'pip-br',
+    isRecording: false,
+    masterProfileLabel: '',
+    statusMessage: '',
+    monitor: { programStreamId: null, multiviewStreamId: null },
+    triggerSwitch: () => {},
+    setPreviewId: () => {},
+    setSelectedControlId: () => {},
+    setRecordingMode: () => {},
+    setComposite: () => {},
+    toggleRecording: async () => {},
+    capturePhotoFromDevice: async () => {},
+    syncAllCamerasToProfile: async () => {},
+    emitDirectorStateNow: () => {},
+  });
+
+  const buildDirectorState = useCallback((): DirectorStateMessage => {
+    const curFeeds = feedsRef.current;
+    const shown = curFeeds.slice(0, 9);
+    const { cols, rows } = computeMultiviewGrid(shown.length);
+    const multiview: DirectorMultiviewLayout = {
+      cols,
+      rows,
+      slotIds: shown.map((f) => f.device.id),
+    };
+    const sources: DirectorSourceSummary[] = curFeeds.map((f) => ({
+      id: f.device.id,
+      name: f.device.name,
+      kind: buildSourceKind(f),
+      tally:
+        f.device.id === latestRef.current.programId
+          ? 'program'
+          : f.device.id === latestRef.current.previewId
+            ? 'preview'
+            : 'off',
+      hasLiveVideo: Boolean(
+        (f.videoEl && f.videoEl.videoWidth > 0) || f.stream !== null || f.canvasEl !== null
+      ),
+      isLocalRecording: f.device.isLocalRecording,
+    }));
+    return {
+      type: 'director:state',
+      directorId: latestRef.current.directorId,
+      directorName: latestRef.current.directorName,
+      programId: latestRef.current.programId,
+      previewId: latestRef.current.previewId,
+      recordingMode: latestRef.current.recordingMode,
+      compositePreset: latestRef.current.compositePreset,
+      isRecording: latestRef.current.isRecording,
+      recordingStartedAtMs: latestRef.current.isRecording ? recStartMsRef.current : 0,
+      masterProfileLabel: latestRef.current.masterProfileLabel,
+      sources,
+      multiview,
+      monitor: latestRef.current.monitor,
+      statusMessage: latestRef.current.statusMessage,
+    };
+  }, []);
+
+  const ensureMultiviewCanvas = useCallback((): HTMLCanvasElement => {
+    if (!multiviewCanvasRef.current) {
+      const c = document.createElement('canvas');
+      c.width = 960;
+      c.height = 540;
+      multiviewCanvasRef.current = c;
+    }
+    return multiviewCanvasRef.current;
   }, []);
 
   // Subscribe to Electron LAN signaling & remote device events
@@ -164,7 +325,29 @@ export function useDirectorEngine() {
     const bridge = window.cinelan;
     if (!bridge) return;
 
-    const unsubDevices = bridge.onDevicesChanged((remoteDevices) => {
+    const unsubDevices = bridge.onDevicesChanged((allRemoteDevices) => {
+      const remoteDirectors = allRemoteDevices.filter((d) => d.role === 'director');
+      const remoteCameras = allRemoteDevices.filter((d) => d.role !== 'director');
+
+      // Track connected mobile directors and clean up disconnected monitor peers
+      const prevDirIds = directorIdsRef.current;
+      const nextDirIds = new Set(remoteDirectors.map((d) => d.id));
+      let hasNewDirector = false;
+      for (const id of nextDirIds) {
+        if (!prevDirIds.has(id)) hasNewDirector = true;
+      }
+      for (const [id, pc] of monitorPeersRef.current.entries()) {
+        if (!nextDirIds.has(id)) {
+          pc.close();
+          monitorPeersRef.current.delete(id);
+        }
+      }
+      directorIdsRef.current = nextDirIds;
+      setDirectorCount(nextDirIds.size);
+      if (hasNewDirector) {
+        setTimeout(() => latestRef.current.emitDirectorStateNow(), 60);
+      }
+
       setFeeds((prev) => {
         const localFeeds = prev.filter((f) => f.isLocalSynthetic || f.device.id.startsWith('local-'));
         const existingRemote = new Map(
@@ -173,7 +356,7 @@ export function useDirectorEngine() {
             .map((f) => [f.device.id, f])
         );
 
-        const nextRemote: ActiveVideoFeed[] = remoteDevices.map((dev) => {
+        const nextRemote: ActiveVideoFeed[] = remoteCameras.map((dev) => {
           const old = existingRemote.get(dev.id);
           if (old) {
             return { ...old, device: dev };
@@ -188,8 +371,8 @@ export function useDirectorEngine() {
           };
         });
 
-        // Clean up disconnected peers
-        const activeIds = new Set(remoteDevices.map((d) => d.id));
+        // Clean up disconnected camera peers
+        const activeIds = new Set(remoteCameras.map((d) => d.id));
         for (const [id, pc] of peersRef.current.entries()) {
           if (!activeIds.has(id)) {
             pc.close();
@@ -197,12 +380,138 @@ export function useDirectorEngine() {
           }
         }
 
-        const combined = [...nextRemote, ...localFeeds];
-        return combined;
+        return [...nextRemote, ...localFeeds];
       });
     });
 
     const unsubSignal = bridge.onSignal(async (msg: CineMessage) => {
+      const latest = latestRef.current;
+
+      if (msg.type === 'director:command') {
+        const cmd = msg as DirectorCommandMessage;
+        switch (cmd.action) {
+          case 'set-preview':
+            if (cmd.deviceId) {
+              latest.setPreviewId(cmd.deviceId);
+              latest.setSelectedControlId(cmd.deviceId);
+            }
+            break;
+          case 'cut':
+            latest.triggerSwitch('cut');
+            break;
+          case 'auto':
+            latest.triggerSwitch('dissolve');
+            break;
+          case 'cut-to':
+            if (cmd.deviceId) {
+              latest.setPreviewId(cmd.deviceId);
+              latest.setSelectedControlId(cmd.deviceId);
+              latest.triggerSwitch('cut', cmd.deviceId);
+            }
+            break;
+          case 'set-mode':
+            if (!latest.isRecording && cmd.mode) {
+              latest.setRecordingMode(cmd.mode);
+            }
+            break;
+          case 'set-composite':
+            if (cmd.compositePreset) {
+              latest.setComposite((prev) => ({ ...prev, preset: cmd.compositePreset! }));
+            }
+            break;
+          case 'record-start':
+            if (!latest.isRecording) {
+              void latest.toggleRecording();
+            }
+            break;
+          case 'record-stop':
+            if (latest.isRecording) {
+              void latest.toggleRecording();
+            }
+            break;
+          case 'capture-photo':
+            void latest.capturePhotoFromDevice(cmd.deviceId ?? latest.programId);
+            break;
+          case 'sync-profile':
+            void latest.syncAllCamerasToProfile();
+            break;
+        }
+        setTimeout(() => latestRef.current.emitDirectorStateNow(), 50);
+        return;
+      }
+
+      if (msg.type === 'monitor:request') {
+        const fromId = msg.fromId;
+        const oldPc = monitorPeersRef.current.get(fromId);
+        if (oldPc) oldPc.close();
+
+        const pc = new RTCPeerConnection({ iceServers: [] });
+        monitorPeersRef.current.set(fromId, pc);
+
+        const pgmCanvas = pgmCanvasRef.current;
+        const mvCanvas = ensureMultiviewCanvas();
+
+        if (msg.wantProgram && pgmCanvas && typeof pgmCanvas.captureStream === 'function') {
+          if (!pgmMonitorStreamRef.current) {
+            pgmMonitorStreamRef.current = pgmCanvas.captureStream(25);
+          }
+          const stream = pgmMonitorStreamRef.current;
+          for (const track of stream.getVideoTracks()) {
+            const sender = pc.addTrack(track, stream);
+            const params = sender.getParameters();
+            params.encodings = [{ maxBitrate: 2_500_000, maxFramerate: 25 }];
+            sender.setParameters(params).catch(() => {});
+          }
+        }
+
+        if (msg.wantMultiview && typeof mvCanvas.captureStream === 'function') {
+          if (!mvMonitorStreamRef.current) {
+            mvMonitorStreamRef.current = mvCanvas.captureStream(15);
+          }
+          const stream = mvMonitorStreamRef.current;
+          for (const track of stream.getVideoTracks()) {
+            const sender = pc.addTrack(track, stream);
+            const params = sender.getParameters();
+            params.encodings = [{ maxBitrate: 1_200_000, maxFramerate: 15 }];
+            sender.setParameters(params).catch(() => {});
+          }
+        }
+
+        setMonitorStreamIds({
+          programStreamId: pgmMonitorStreamRef.current?.id ?? null,
+          multiviewStreamId: mvMonitorStreamRef.current?.id ?? null,
+        });
+
+        pc.onicecandidate = (ev) => {
+          if (ev.candidate) {
+            void bridge.sendToDevice(fromId, {
+              type: 'webrtc:ice',
+              fromId: latest.directorId,
+              toId: fromId,
+              candidate: {
+                candidate: ev.candidate.candidate,
+                sdpMid: ev.candidate.sdpMid,
+                sdpMLineIndex: ev.candidate.sdpMLineIndex,
+              },
+            });
+          }
+        };
+
+        const offer = await pc.createOffer({
+          offerToReceiveAudio: false,
+          offerToReceiveVideo: false,
+        });
+        await pc.setLocalDescription(offer);
+        await bridge.sendToDevice(fromId, {
+          type: 'webrtc:offer',
+          fromId: latest.directorId,
+          toId: fromId,
+          sdp: offer.sdp ?? '',
+        });
+        setTimeout(() => latestRef.current.emitDirectorStateNow(), 80);
+        return;
+      }
+
       if (msg.type === 'webrtc:offer') {
         const fromId = msg.fromId;
         const oldPc = peersRef.current.get(fromId);
@@ -215,7 +524,7 @@ export function useDirectorEngine() {
           if (ev.candidate) {
             void bridge.sendToDevice(fromId, {
               type: 'webrtc:ice',
-              fromId: systemInfo?.directorId ?? 'director-desktop',
+              fromId: latest.directorId,
               toId: fromId,
               candidate: {
                 candidate: ev.candidate.candidate,
@@ -248,12 +557,21 @@ export function useDirectorEngine() {
         await pc.setLocalDescription(answer);
         await bridge.sendToDevice(fromId, {
           type: 'webrtc:answer',
-          fromId: systemInfo?.directorId ?? 'director-desktop',
+          fromId: latest.directorId,
           toId: fromId,
           sdp: answer.sdp ?? '',
         });
+      } else if (msg.type === 'webrtc:answer') {
+        const mPc = monitorPeersRef.current.get(msg.fromId);
+        if (mPc) {
+          try {
+            await mPc.setRemoteDescription({ type: 'answer', sdp: msg.sdp });
+          } catch {
+            // ignore stale answer
+          }
+        }
       } else if (msg.type === 'webrtc:ice') {
-        const pc = peersRef.current.get(msg.fromId);
+        const pc = peersRef.current.get(msg.fromId) ?? monitorPeersRef.current.get(msg.fromId);
         if (pc) {
           try {
             await pc.addIceCandidate(msg.candidate);
@@ -459,6 +777,71 @@ export function useDirectorEngine() {
           });
         }
       }
+
+      // 3. Render Multiview Monitor Canvas (960x540) ONLY while mobile directors subscribe
+      if (monitorPeersRef.current.size > 0) {
+        const mvCanvas = ensureMultiviewCanvas();
+        const mvCtx = mvCanvas.getContext('2d', { alpha: false });
+        if (mvCtx) {
+          const W = mvCanvas.width;
+          const H = mvCanvas.height;
+          mvCtx.fillStyle = '#07090d';
+          mvCtx.fillRect(0, 0, W, H);
+          const shown = feedsRef.current.slice(0, 9);
+          const { cols, rows } = computeMultiviewGrid(shown.length);
+          const gap = 4;
+          const tileW = (W - gap * (cols + 1)) / cols;
+          const tileH = (H - gap * (rows + 1)) / rows;
+
+          shown.forEach((f, idx) => {
+            const c = idx % cols;
+            const r = Math.floor(idx / cols);
+            const x = gap + c * (tileW + gap);
+            const y = gap + r * (tileH + gap);
+
+            mvCtx.fillStyle = '#0f141e';
+            mvCtx.fillRect(x, y, tileW, tileH);
+
+            if (f.videoEl && f.videoEl.videoWidth > 0) {
+              drawCoverImage(mvCtx, f.videoEl, f.videoEl.videoWidth, f.videoEl.videoHeight, x, y, tileW, tileH);
+            } else if (f.canvasEl) {
+              drawCoverImage(mvCtx, f.canvasEl, f.canvasEl.width, f.canvasEl.height, x, y, tileW, tileH);
+            }
+
+            // Bottom dark label bar
+            const barH = Math.max(22, Math.min(30, tileH * 0.14));
+            mvCtx.fillStyle = 'rgba(0,0,0,0.72)';
+            mvCtx.fillRect(x, y + tileH - barH, tileW, barH);
+            mvCtx.fillStyle = '#f8fafc';
+            mvCtx.font = `700 ${Math.round(barH * 0.52)}px -apple-system, BlinkMacSystemFont, sans-serif`;
+            mvCtx.textBaseline = 'middle';
+            const label = `${idx + 1}  ${f.device.name}`;
+            mvCtx.fillText(label.slice(0, 26), x + 8, y + tileH - barH / 2);
+
+            // Tally border + corner tag
+            const isPgm = f.device.id === programId;
+            const isPvw = f.device.id === previewId && !isPgm;
+            if (isPgm || isPvw) {
+              mvCtx.strokeStyle = isPgm ? '#ef4444' : '#22c55e';
+              mvCtx.lineWidth = isPgm ? 6 : 4;
+              mvCtx.strokeRect(x + mvCtx.lineWidth / 2, y + mvCtx.lineWidth / 2, tileW - mvCtx.lineWidth, tileH - mvCtx.lineWidth);
+
+              mvCtx.fillStyle = isPgm ? '#dc2626' : '#16a34a';
+              mvCtx.fillRect(x + 8, y + 8, 42, 18);
+              mvCtx.fillStyle = '#ffffff';
+              mvCtx.font = '800 10px -apple-system, sans-serif';
+              mvCtx.fillText(isPgm ? 'PGM' : 'PVW', x + 16, y + 17);
+            }
+
+            if (isPgm && isRecording) {
+              mvCtx.fillStyle = '#ef4444';
+              mvCtx.beginPath();
+              mvCtx.arc(x + tileW - 18, y + 17, 6, 0, Math.PI * 2);
+              mvCtx.fill();
+            }
+          });
+        }
+      }
     };
 
     // Always draw immediately when state changes
@@ -466,13 +849,15 @@ export function useDirectorEngine() {
 
     const hasLiveMotion = () =>
       isRecording ||
+      monitorPeersRef.current.size > 0 ||
       dissolveRef.current.fromId !== null ||
       feedsRef.current.some((f) => f.stream !== null);
 
     const tick = () => {
       if (cancelled) return;
       const now = Date.now();
-      const frameIntervalMs = Math.max(8, Math.floor(1000 / masterProfile.fps));
+      const targetFps = monitorPeersRef.current.size > 0 ? Math.max(15, masterProfile.fps) : masterProfile.fps;
+      const frameIntervalMs = Math.max(8, Math.floor(1000 / targetFps));
       if (hasLiveMotion() && now - lastDrawMs >= frameIntervalMs) {
         lastDrawMs = now;
         renderOnce(now);
@@ -953,6 +1338,59 @@ export function useDirectorEngine() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [capturePhotoFromDevice, programId, toggleRecording, triggerSwitch]);
 
+  // Keep latestRef synchronized on every render for WebSocket director commands & state broadcasts
+  const emitDirectorStateNow = useCallback(() => {
+    if (directorIdsRef.current.size === 0) return;
+    void window.cinelan?.broadcastToDirectors(buildDirectorState());
+  }, [buildDirectorState]);
+
+  latestRef.current = {
+    directorId: systemInfo?.directorId ?? 'director-desktop',
+    directorName: systemInfo?.hostname ?? 'CineLAN Desktop',
+    programId,
+    previewId,
+    recordingMode,
+    compositePreset: composite.preset,
+    isRecording,
+    masterProfileLabel: masterProfile.shortLabel,
+    statusMessage: directorCount > 0 ? `${statusMessage} · 移动导播台已连接 ×${directorCount}` : statusMessage,
+    monitor: monitorStreamIds,
+    triggerSwitch,
+    setPreviewId,
+    setSelectedControlId,
+    setRecordingMode,
+    setComposite,
+    toggleRecording,
+    capturePhotoFromDevice,
+    syncAllCamerasToProfile,
+    emitDirectorStateNow,
+  };
+
+  // Debounced broadcast of authoritative director:state + 2s heartbeat while directors are connected
+  useEffect(() => {
+    if (directorCount === 0) return;
+    const t = window.setTimeout(() => emitDirectorStateNow(), 120);
+    return () => clearTimeout(t);
+  }, [
+    composite.preset,
+    directorCount,
+    emitDirectorStateNow,
+    feeds,
+    isRecording,
+    masterProfile.shortLabel,
+    monitorStreamIds,
+    previewId,
+    programId,
+    recordingMode,
+    statusMessage,
+  ]);
+
+  useEffect(() => {
+    if (directorCount === 0) return;
+    const hb = window.setInterval(() => emitDirectorStateNow(), 2000);
+    return () => clearInterval(hb);
+  }, [directorCount, emitDirectorStateNow]);
+
   return {
     systemInfo,
     feeds,
@@ -965,7 +1403,7 @@ export function useDirectorEngine() {
     isRecording,
     recordingElapsedMs,
     activePhoto,
-    statusMessage,
+    statusMessage: directorCount > 0 ? `${statusMessage} · 移动导播台已连接 ×${directorCount}` : statusMessage,
     audioChannels,
     masterGain,
     pgmCanvasRef,

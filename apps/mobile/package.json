@@ -14,8 +14,13 @@
   },
   "dependencies": {
     "@cinelan/protocol": "workspace:*",
+    "@react-native-community/slider": "5.2.2",
+    "lucide-react-native": "1.94.0",
     "react": "^19.3.1",
     "react-native": "^0.89.1",
+    "react-native-paper": "5.15.5",
+    "react-native-safe-area-context": "5.11.1",
+    "react-native-svg": "15.16.2",
     "react-native-webrtc": "^155.0.2"
   },
   "devDependencies": {

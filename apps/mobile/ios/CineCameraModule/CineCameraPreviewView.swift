@@ -3,8 +3,9 @@ import Foundation
 import React
 import UIKit
 
-/// Native UIView backed directly by AVCaptureVideoPreviewLayer for zero-latency
-/// 60fps cinema camera viewfinder rendering inside React Native Fabric / Paper interop.
+/// Native UIView backed directly by AVCaptureVideoPreviewLayer.
+/// UI chrome stays locked to portrait; preview stays upright at portrait 90 deg while
+/// icons/badges and capture metadata follow CoreMotion gravity even with Portrait Lock ON.
 @objc(CineCameraPreviewView)
 public final class CineCameraPreviewView: UIView {
   public override class var layerClass: AnyClass {
@@ -35,56 +36,27 @@ public final class CineCameraPreviewView: UIView {
     backgroundColor = .black
     clipsToBounds = true
     previewLayer.session = CineCameraController.shared.session
+    CineCameraController.shared.attachPreviewLayer(previewLayer)
     updateGravity()
-
-    NotificationCenter.default.addObserver(
-      self,
-      selector: #selector(handleOrientationChange),
-      name: UIDevice.orientationDidChangeNotification,
-      object: nil
-    )
-  }
-
-  deinit {
-    NotificationCenter.default.removeObserver(self)
   }
 
   public override func layoutSubviews() {
     super.layoutSubviews()
     previewLayer.frame = bounds
-    updateVideoOrientation()
+    CineCameraController.shared.attachPreviewLayer(previewLayer)
+    if let conn = previewLayer.connection {
+      if #available(iOS 17.0, *) {
+        if conn.isVideoRotationAngleSupported(90) {
+          conn.videoRotationAngle = 90
+        }
+      } else if conn.isVideoOrientationSupported {
+        conn.videoOrientation = .portrait
+      }
+    }
   }
 
   private func updateGravity() {
     previewLayer.videoGravity = (resizeMode as String) == "contain" ? .resizeAspect : .resizeAspectFill
-  }
-
-  @objc private func handleOrientationChange() {
-    updateVideoOrientation()
-  }
-
-  private func updateVideoOrientation() {
-    guard let conn = previewLayer.connection else { return }
-    let interfaceOrientation = window?.windowScene?.interfaceOrientation ?? .portrait
-    if #available(iOS 17.0, *) {
-      let angle: CGFloat
-      switch interfaceOrientation {
-      case .landscapeLeft: angle = 180
-      case .landscapeRight: angle = 0
-      case .portraitUpsideDown: angle = 270
-      default: angle = 90
-      }
-      if conn.isVideoRotationAngleSupported(angle) {
-        conn.videoRotationAngle = angle
-      }
-    } else if conn.isVideoOrientationSupported {
-      switch interfaceOrientation {
-      case .landscapeLeft: conn.videoOrientation = .landscapeLeft
-      case .landscapeRight: conn.videoOrientation = .landscapeRight
-      case .portraitUpsideDown: conn.videoOrientation = .portraitUpsideDown
-      default: conn.videoOrientation = .portrait
-      }
-    }
   }
 }
 

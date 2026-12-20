@@ -1,28 +1,47 @@
 import AVFoundation
 import CoreMedia
+import CoreMotion
 import CoreVideo
 import Foundation
 import Metal
 import Photos
 import UIKit
 
-/// Production-grade Blackmagic-style iOS AVFoundation + Metal Pro Camera Controller for CineLAN.
-/// Manages a real live AVCaptureSession with multi-lens switching, custom format/FPS/Apple Log,
-/// manual ISO/shutter/EV/focus/WB/zoom/torch, tap-to-focus, real-time audio VU metering,
-/// hardware .mov recording (saved to Documents & Photos), ZSL photo capture with Metal skin beauty,
-/// and built-in QR code scanning for one-tap LAN Director pairing.
+/// Production iOS AVFoundation + CoreMotion + Metal Pro Camera Controller for CineLAN.
+///
+/// Key Apple-Camera-parity behaviors:
+/// 1) Virtual multi-camera device on back (.builtInTripleCamera -> .builtInDualWideCamera ->
+///    .builtInDualCamera -> .builtInWideAngleCamera) so pinch/preset zoom switches REAL physical
+///    lenses seamlessly (ultra-wide, wide, telephoto), just like iOS Camera / Blackmagic Camera.
+/// 2) CoreMotion accelerometer gravity tracking so icons/HUD badges rotate AND captured videos/photos
+///    always have the true physical orientation — even when Portrait Orientation Lock is ON.
+/// 3) Dedicated photo mode (4:3 max-resolution sharp still) vs video mode (sharp non-binned 16:9
+///    format with explicit high cinema bitrate).
+/// 4) Pixel-accurate tap-to-focus/meter via previewLayer.captureDevicePointConverted + AE/AF Lock.
+/// 5) Hardware keep-awake helper so the screen never sleeps during shoots.
 @objc(CineCameraController)
 public final class CineCameraController: NSObject {
   @objc public static let shared = CineCameraController()
 
   @objc public let session = AVCaptureSession()
+  public weak var activePreviewLayer: AVCaptureVideoPreviewLayer?
+
   private let sessionQueue = DispatchQueue(label: "com.cinelan.camera.session", qos: .userInitiated)
   private let audioQueue = DispatchQueue(label: "com.cinelan.camera.audio", qos: .utility)
   private let metadataQueue = DispatchQueue(label: "com.cinelan.camera.metadata", qos: .utility)
+  private let motionManager = CMMotionManager()
+  private let motionQueue: OperationQueue = {
+    let q = OperationQueue()
+    q.name = "com.cinelan.camera.motion"
+    q.qualityOfService = .utility
+    q.maxConcurrentOperationCount = 1
+    return q
+  }()
 
   private var videoInput: AVCaptureDeviceInput?
   private var audioInput: AVCaptureDeviceInput?
   private var activeDevice: AVCaptureDevice?
+  private var rotationCoordinator: AnyObject? // AVCaptureDevice.RotationCoordinator on iOS 17+
   private let photoOutput = AVCapturePhotoOutput()
   private let movieOutput = AVCaptureMovieFileOutput()
   private let audioDataOutput = AVCaptureAudioDataOutput()
@@ -32,16 +51,24 @@ public final class CineCameraController: NSObject {
   private var pausedForWebRtc = false
 
   // Current camera state
-  private var currentLens: String = "wide"
+  private var currentPosition: String = "back" // "back" | "front"
+  private var currentCaptureMode: String = "video" // "photo" | "video"
   private var currentWidth: Int = 1920
   private var currentHeight: Int = 1080
   private var currentFps: Int = 30
   private var currentColorProfile: String = "rec709"
   private var currentStabilization: String = "standard"
   private var currentCodec: String = "h264"
+  private var baseZoomFactor: Double = 1.0 // hardware zoom corresponding to display "1x"
+  private var lastDisplayZoom: Double = 1.0
+  private var afLocked: Bool = false
   private var qrScanningEnabled: Bool = false
   private var lastQrValue: String = ""
   private var lastQrTimestamp: TimeInterval = 0
+
+  // Gyro/gravity-derived physical orientation (ignores OS portrait lock!)
+  private var currentOrientation: String = "portrait" // portrait | landscapeLeft | landscapeRight | portraitUpsideDown
+  private let orientationLock = NSLock()
 
   // Recording state
   private var currentRecordingPath: String = ""
@@ -51,6 +78,7 @@ public final class CineCameraController: NSObject {
   // Photo capture state
   private var pendingPhotoCompletion: (([String: Any]?) -> Void)?
   private var pendingPhotoApplyBeauty: Bool = false
+  private var pendingPhotoIncludeBase64: Bool = false
 
   // Beauty parameters (Metal compute kernel)
   private var beautyEnabled: Bool = false
@@ -65,6 +93,7 @@ public final class CineCameraController: NSObject {
   // Event callbacks wired to RCTEventEmitter
   public var onQrCodeScanned: ((String) -> Void)?
   public var onRecordingFinished: (([String: Any]) -> Void)?
+  public var onOrientationChanged: ((String) -> Void)?
 
   // Metal compute pipeline bound to SkinBeautyMetalFilter.metal
   private var metalDevice: MTLDevice? = MTLCreateSystemDefaultDevice()
@@ -73,19 +102,26 @@ public final class CineCameraController: NSObject {
 
   public struct ProCapabilities {
     public let lenses: [String]
+    public let zoomPresets: [Double]
     public let minISO: Float
     public let maxISO: Float
-    public let minZoom: Float
-    public let maxZoom: Float
+    public let minDisplayZoom: Double
+    public let maxDisplayZoom: Double
     public let fpsOptions: [Int]
     public let supportsAppleLog: Bool
     public let supportsProRes: Bool
+    public let hasFrontCamera: Bool
   }
 
   public override init() {
     super.init()
     UIDevice.current.isBatteryMonitoringEnabled = true
     setupMetalBeautyPipeline()
+    startMotionOrientationUpdates()
+  }
+
+  deinit {
+    motionManager.stopAccelerometerUpdates()
   }
 
   private func setupMetalBeautyPipeline() {
@@ -96,6 +132,189 @@ public final class CineCameraController: NSObject {
     }
     metalCommandQueue = device.makeCommandQueue()
     beautyPipeline = try? device.makeComputePipelineState(function: fn)
+  }
+
+  // MARK: - CoreMotion Gravity Orientation (works even when Portrait Lock is ON!)
+
+  private func startMotionOrientationUpdates() {
+    guard motionManager.isAccelerometerAvailable else { return }
+    motionManager.accelerometerUpdateInterval = 0.1
+    motionManager.startAccelerometerUpdates(to: motionQueue) { [weak self] data, _ in
+      guard let self = self, let acc = data?.acceleration else { return }
+      // Ignore nearly flat phone (face-up / face-down)
+      if abs(acc.z) > 0.85 { return }
+
+      let threshold = 0.62
+      let next: String?
+      if acc.x < -threshold && abs(acc.x) > abs(acc.y) * 1.15 {
+        // Top of device points LEFT (standard horizontal holding, Dynamic Island left)
+        next = "landscapeLeft"
+      } else if acc.x > threshold && abs(acc.x) > abs(acc.y) * 1.15 {
+        // Top of device points RIGHT (Dynamic Island right)
+        next = "landscapeRight"
+      } else if acc.y < -threshold && abs(acc.y) > abs(acc.x) * 1.15 {
+        next = "portrait"
+      } else if acc.y > threshold && abs(acc.y) > abs(acc.x) * 1.15 {
+        next = "portraitUpsideDown"
+      } else {
+        next = nil
+      }
+
+      guard let resolved = next else { return }
+      self.orientationLock.lock()
+      let changed = (resolved != self.currentOrientation)
+      if changed {
+        self.currentOrientation = resolved
+      }
+      self.orientationLock.unlock()
+
+      if changed {
+        DispatchQueue.main.async { [weak self] in
+          self?.onOrientationChanged?(resolved)
+        }
+      }
+    }
+  }
+
+  public func getCurrentOrientation() -> String {
+    orientationLock.lock()
+    defer { orientationLock.unlock() }
+    return currentOrientation
+  }
+
+  private func captureRotationAngle() -> CGFloat {
+    if #available(iOS 17.0, *),
+       let coord = rotationCoordinator as? AVCaptureDevice.RotationCoordinator {
+      let angle = coord.videoRotationAngleForHorizonLevelCapture
+      if angle.isFinite {
+        return angle
+      }
+    }
+    // Fallback driven by CoreMotion gravity vector (works with Portrait Lock!)
+    let o = getCurrentOrientation()
+    if currentPosition == "front" {
+      switch o {
+      case "landscapeLeft": return 0
+      case "landscapeRight": return 180
+      case "portraitUpsideDown": return 270
+      default: return 90
+      }
+    } else {
+      switch o {
+      case "landscapeLeft": return 0
+      case "landscapeRight": return 180
+      case "portraitUpsideDown": return 270
+      default: return 90
+      }
+    }
+  }
+
+  // MARK: - Virtual Multi-Camera & Lens Helpers
+
+  private func resolveVirtualDevice(for position: String) -> AVCaptureDevice? {
+    if position == "front" {
+      return AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front)
+    }
+    // Exactly like Apple's Camera app: pick the richest virtual multi-camera device
+    let preference: [AVCaptureDevice.DeviceType] = [
+      .builtInTripleCamera,
+      .builtInDualWideCamera,
+      .builtInDualCamera,
+      .builtInWideAngleCamera,
+    ]
+    let discovery = AVCaptureDevice.DiscoverySession(
+      deviceTypes: preference,
+      mediaType: .video,
+      position: .back
+    )
+    for dt in preference {
+      if let found = discovery.devices.first(where: { $0.deviceType == dt }) {
+        return found
+      }
+    }
+    return AVCaptureDevice.default(for: .video)
+  }
+
+  private func computeBaseZoomFactor(for device: AVCaptureDevice) -> Double {
+    guard device.position == .back,
+          let first = device.constituentDevices.first,
+          first.deviceType == .builtInUltraWideCamera,
+          let switchOver = device.virtualDeviceSwitchOverVideoZoomFactors.first else {
+      return 1.0
+    }
+    return max(1.0, switchOver.doubleValue)
+  }
+
+  private func computeZoomPresets(for device: AVCaptureDevice) -> [Double] {
+    if device.position == .front {
+      return [1.0]
+    }
+    let base = computeBaseZoomFactor(for: device)
+    let minDisplay = max(0.5, (Double(device.minAvailableVideoZoomFactor) / base * 10.0).rounded() / 10.0)
+    let maxDisplay = min(15.0, Double(device.maxAvailableVideoZoomFactor) / base)
+
+    var presets: [Double] = []
+    if base > 1.01 {
+      // Has ultra-wide -> 0.5x
+      presets.append(minDisplay)
+    }
+    presets.append(1.0)
+    if maxDisplay >= 2.0 {
+      presets.append(2.0)
+    }
+    // Add optical telephoto switch-over factor(s) (e.g. 3x, 4x, 5x)
+    let constituents = device.constituentDevices
+    let switchOvers = device.virtualDeviceSwitchOverVideoZoomFactors
+    for (idx, num) in switchOvers.enumerated() {
+      let nextIdx = idx + 1
+      guard nextIdx < constituents.count else { continue }
+      if constituents[nextIdx].deviceType == .builtInTelephotoCamera {
+        let ratio = num.doubleValue / base
+        let rounded = (ratio * 2.0).rounded() / 2.0
+        if rounded > 1.2 && rounded <= maxDisplay {
+          presets.append(rounded)
+        }
+      }
+    }
+
+    // Deduplicate (within 0.15 tolerance) and sort ascending
+    let sorted = presets.sorted()
+    var unique: [Double] = []
+    for p in sorted {
+      if unique.last.map({ abs($0 - p) > 0.15 }) ?? true {
+        unique.append(p)
+      }
+    }
+    return unique
+  }
+
+  private func displayToHardwareZoom(_ displayFactor: Double, device: AVCaptureDevice) -> CGFloat {
+    let base = computeBaseZoomFactor(for: device)
+    let raw = displayFactor * base
+    let minZ = Double(device.minAvailableVideoZoomFactor)
+    let maxZ = Double(min(device.maxAvailableVideoZoomFactor, base * 15.0))
+    return CGFloat(max(minZ, min(maxZ, raw)))
+  }
+
+  private func hardwareToDisplayZoom(_ hwFactor: Double, device: AVCaptureDevice) -> Double {
+    let base = computeBaseZoomFactor(for: device)
+    return max(0.4, (hwFactor / base * 100.0).rounded() / 100.0)
+  }
+
+  private func resolveActiveLens(device: AVCaptureDevice?) -> String {
+    guard let dev = device else { return currentPosition == "front" ? "front" : "wide" }
+    if dev.position == .front { return "front" }
+    if #available(iOS 15.0, *), let primary = dev.activePrimaryConstituent {
+      switch primary.deviceType {
+      case .builtInUltraWideCamera: return "ultra-wide"
+      case .builtInTelephotoCamera: return "telephoto"
+      default: return "wide"
+      }
+    }
+    let display = hardwareToDisplayZoom(Double(dev.videoZoomFactor), device: dev)
+    if display < 0.85 { return "ultra-wide" }
+    if display >= 2.8 { return "telephoto" }
+    return "wide"
   }
 
   // MARK: - Permissions
@@ -160,37 +379,36 @@ public final class CineCameraController: NSObject {
   // MARK: - Capabilities Probing
 
   public func probeCapabilities() -> ProCapabilities {
-    let discovery = AVCaptureDevice.DiscoverySession(
-      deviceTypes: [
-        .builtInUltraWideCamera,
-        .builtInWideAngleCamera,
-        .builtInTelephotoCamera,
-      ],
-      mediaType: .video,
-      position: .back
-    )
+    let backVirtual = resolveVirtualDevice(for: "back")
+    let hasFront = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front) != nil
 
     var lenses: [String] = []
-    for dev in discovery.devices {
-      switch dev.deviceType {
-      case .builtInUltraWideCamera: lenses.append("ultra-wide")
-      case .builtInWideAngleCamera: lenses.append("wide")
-      case .builtInTelephotoCamera: lenses.append("telephoto")
-      default: break
+    if let bv = backVirtual {
+      let constituents = bv.constituentDevices.isEmpty ? [bv] : bv.constituentDevices
+      for c in constituents {
+        switch c.deviceType {
+        case .builtInUltraWideCamera: if !lenses.contains("ultra-wide") { lenses.append("ultra-wide") }
+        case .builtInWideAngleCamera: if !lenses.contains("wide") { lenses.append("wide") }
+        case .builtInTelephotoCamera: if !lenses.contains("telephoto") { lenses.append("telephoto") }
+        default: break
+        }
       }
     }
-    if lenses.isEmpty {
-      lenses.append("wide")
-    }
-    lenses.append("front")
+    if lenses.isEmpty { lenses.append("wide") }
+    if hasFront { lenses.append("front") }
 
-    let primary = activeDevice
-      ?? discovery.devices.first(where: { $0.deviceType == .builtInWideAngleCamera })
-      ?? discovery.devices.first
+    let primary = activeDevice ?? backVirtual
+    let base = primary.map { computeBaseZoomFactor(for: $0) } ?? 1.0
+    let minDisplay = primary.map {
+      max(0.5, (Double($0.minAvailableVideoZoomFactor) / base * 10.0).rounded() / 10.0)
+    } ?? 1.0
+    let maxDisplay = primary.map {
+      min(15.0, (Double($0.maxAvailableVideoZoomFactor) / base * 10.0).rounded() / 10.0)
+    } ?? 10.0
+    let zoomPresets = primary.map { computeZoomPresets(for: $0) } ?? [1.0, 2.0]
+
     let minISO = primary?.activeFormat.minISO ?? 50
     let maxISO = primary?.activeFormat.maxISO ?? 3200
-    let minZoom = Float(primary?.minAvailableVideoZoomFactor ?? 1.0)
-    let maxZoom = Float(min(primary?.maxAvailableVideoZoomFactor ?? 10.0, 15.0))
 
     var maxSupportedFps = 60.0
     var supportsLog = false
@@ -201,10 +419,8 @@ public final class CineCameraController: NSObject {
             maxSupportedFps = range.maxFrameRate
           }
         }
-        if #available(iOS 17.0, *) {
-          if format.supportedColorSpaces.contains(.appleLog) {
-            supportsLog = true
-          }
+        if #available(iOS 17.0, *), format.supportedColorSpaces.contains(.appleLog) {
+          supportsLog = true
         }
       }
     }
@@ -215,20 +431,23 @@ public final class CineCameraController: NSObject {
 
     return ProCapabilities(
       lenses: lenses,
+      zoomPresets: zoomPresets,
       minISO: minISO,
       maxISO: maxISO,
-      minZoom: minZoom,
-      maxZoom: maxZoom,
+      minDisplayZoom: minDisplay,
+      maxDisplayZoom: maxDisplay,
       fpsOptions: fpsOptions,
       supportsAppleLog: supportsLog,
-      supportsProRes: supportsLog
+      supportsProRes: supportsLog,
+      hasFrontCamera: hasFront
     )
   }
 
-  // MARK: - Session Lifecycle
+  // MARK: - Session Lifecycle & Mode Switching
 
   public func startSession(
-    lens: String = "wide",
+    position: String = "back",
+    mode: String = "video",
     width: Int = 1920,
     height: Int = 1080,
     fps: Int = 30,
@@ -240,7 +459,15 @@ public final class CineCameraController: NSObject {
       AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
         guard let self = self else { return }
         if granted {
-          self.startSession(lens: lens, width: width, height: height, fps: fps, colorProfile: colorProfile, completion: completion)
+          self.startSession(
+            position: position,
+            mode: mode,
+            width: width,
+            height: height,
+            fps: fps,
+            colorProfile: colorProfile,
+            completion: completion
+          )
         } else {
           completion(false, "相机权限被拒绝，请在系统设置中允许 CineLAN 访问相机")
         }
@@ -255,7 +482,8 @@ public final class CineCameraController: NSObject {
     sessionQueue.async { [weak self] in
       guard let self = self else { return }
       self.pausedForWebRtc = false
-      self.currentLens = lens
+      self.currentPosition = (position == "front") ? "front" : "back"
+      self.currentCaptureMode = (mode == "photo") ? "photo" : "video"
       self.currentWidth = width
       self.currentHeight = height
       self.currentFps = fps
@@ -263,7 +491,7 @@ public final class CineCameraController: NSObject {
 
       do {
         try self.configureAudioSession()
-        try self.configureCaptureSessionLocked()
+        try self.configureCaptureSessionLocked(resetZoomToMain: true)
         if !self.session.isRunning {
           self.session.startRunning()
         }
@@ -274,6 +502,53 @@ public final class CineCameraController: NSObject {
         DispatchQueue.main.async {
           completion(false, error.localizedDescription)
         }
+      }
+    }
+  }
+
+  public func setCaptureMode(_ mode: String, completion: @escaping (Bool) -> Void) {
+    sessionQueue.async { [weak self] in
+      guard let self = self else { return }
+      let normalized = (mode == "photo") ? "photo" : "video"
+      if normalized == self.currentCaptureMode {
+        DispatchQueue.main.async { completion(true) }
+        return
+      }
+      if self.movieOutput.isRecording {
+        DispatchQueue.main.async { completion(false) }
+        return
+      }
+      self.currentCaptureMode = normalized
+      guard !self.pausedForWebRtc, let dev = self.activeDevice else {
+        DispatchQueue.main.async { completion(true) }
+        return
+      }
+      do {
+        self.session.beginConfiguration()
+        if normalized == "photo" {
+          self.session.sessionPreset = .photo
+          self.applyBestPhotoQualityLocked(device: dev)
+        } else {
+          self.session.sessionPreset = .inputPriority
+          try self.applyBestVideoFormatLocked(
+            device: dev,
+            targetWidth: self.currentWidth,
+            targetHeight: self.currentHeight,
+            targetFps: self.currentFps,
+            colorProfile: self.currentColorProfile
+          )
+        }
+        // Preserve user's display zoom across mode switch
+        let targetHw = self.displayToHardwareZoom(self.lastDisplayZoom, device: dev)
+        try? dev.lockForConfiguration()
+        dev.videoZoomFactor = targetHw
+        dev.unlockForConfiguration()
+        self.applyMovieConnectionConfigLocked()
+        self.session.commitConfiguration()
+        DispatchQueue.main.async { completion(true) }
+      } catch {
+        self.session.commitConfiguration()
+        DispatchQueue.main.async { completion(false) }
       }
     }
   }
@@ -303,7 +578,7 @@ public final class CineCameraController: NSObject {
         return
       }
       if !self.isConfigured {
-        try? self.configureCaptureSessionLocked()
+        try? self.configureCaptureSessionLocked(resetZoomToMain: true)
       }
       if !self.session.isRunning {
         self.session.startRunning()
@@ -322,34 +597,13 @@ public final class CineCameraController: NSObject {
     try audioSession.setActive(true)
   }
 
-  private func resolveCameraDevice(for lens: String) -> AVCaptureDevice? {
-    if lens == "front" {
-      return AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front)
-    }
-    let type: AVCaptureDevice.DeviceType
-    switch lens {
-    case "ultra-wide":
-      type = .builtInUltraWideCamera
-    case "telephoto":
-      type = .builtInTelephotoCamera
-    default:
-      type = .builtInWideAngleCamera
-    }
-    if let exact = AVCaptureDevice.default(type, for: .video, position: .back) {
-      return exact
-    }
-    return AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
-      ?? AVCaptureDevice.default(for: .video)
-  }
-
-  private func configureCaptureSessionLocked() throws {
+  private func configureCaptureSessionLocked(resetZoomToMain: Bool) throws {
     session.beginConfiguration()
     defer { session.commitConfiguration() }
 
-    session.sessionPreset = .inputPriority
+    session.sessionPreset = (currentCaptureMode == "photo") ? .photo : .inputPriority
 
-    // 1. Video input
-    guard let device = resolveCameraDevice(for: currentLens) else {
+    guard let device = resolveVirtualDevice(for: currentPosition) else {
       throw NSError(domain: "CineLAN", code: 404, userInfo: [NSLocalizedDescriptionKey: "未检测到可用摄像头硬件"])
     }
     if let oldVideo = videoInput {
@@ -362,8 +616,17 @@ public final class CineCameraController: NSObject {
     session.addInput(newVideoInput)
     videoInput = newVideoInput
     activeDevice = device
+    baseZoomFactor = computeBaseZoomFactor(for: device)
+    afLocked = false
 
-    // 2. Audio input (when permitted)
+    if #available(iOS 17.0, *) {
+      rotationCoordinator = AVCaptureDevice.RotationCoordinator(
+        device: device,
+        previewLayer: activePreviewLayer
+      )
+    }
+
+    // Audio input
     if audioInput == nil && AVCaptureDevice.authorizationStatus(for: .audio) == .authorized {
       if let mic = AVCaptureDevice.default(for: .audio),
          let newAudioInput = try? AVCaptureDeviceInput(device: mic),
@@ -373,7 +636,7 @@ public final class CineCameraController: NSObject {
       }
     }
 
-    // 3. Outputs (add once)
+    // Outputs (added once)
     if !isConfigured {
       if session.canAddOutput(movieOutput) {
         session.addOutput(movieOutput)
@@ -382,7 +645,7 @@ public final class CineCameraController: NSObject {
         session.addOutput(photoOutput)
         photoOutput.isHighResolutionCaptureEnabled = true
         if #available(iOS 16.0, *) {
-          photoOutput.maxPhotoQualityPrioritization = .balanced
+          photoOutput.maxPhotoQualityPrioritization = .quality
         }
       }
       if session.canAddOutput(audioDataOutput) {
@@ -399,20 +662,63 @@ public final class CineCameraController: NSObject {
       isConfigured = true
     }
 
-    // 4. Configure best matching cinema format + FPS + color space
-    try applyActiveFormatLocked(
-      device: device,
-      targetWidth: currentWidth,
-      targetHeight: currentHeight,
-      targetFps: currentFps,
-      colorProfile: currentColorProfile
-    )
+    // Configure crisp format & default 1× zoom (main wide camera!)
+    if currentCaptureMode == "photo" {
+      applyBestPhotoQualityLocked(device: device)
+    } else {
+      try applyBestVideoFormatLocked(
+        device: device,
+        targetWidth: currentWidth,
+        targetHeight: currentHeight,
+        targetFps: currentFps,
+        colorProfile: currentColorProfile
+      )
+    }
 
-    // 5. Configure movie connection stabilization & orientation
+    try? device.lockForConfiguration()
+    if resetZoomToMain {
+      let mainZoom = displayToHardwareZoom(1.0, device: device)
+      device.videoZoomFactor = mainZoom
+      lastDisplayZoom = 1.0
+    } else {
+      device.videoZoomFactor = displayToHardwareZoom(lastDisplayZoom, device: device)
+    }
+    if device.isFocusModeSupported(.continuousAutoFocus) {
+      device.focusMode = .continuousAutoFocus
+    }
+    if device.isExposureModeSupported(.continuousAutoExposure) {
+      device.exposureMode = .continuousAutoExposure
+    }
+    if device.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) {
+      device.whiteBalanceMode = .continuousAutoWhiteBalance
+    }
+    if device.isSmoothAutoFocusSupported {
+      device.isSmoothAutoFocusEnabled = (currentCaptureMode == "video")
+    }
+    if #available(iOS 15.0, *), device.isLockingFocusWithCustomLensPositionSupported {
+      // Allow seamless constituent switching in Auto mode
+    }
+    if device.isLowLightBoostSupported {
+      device.automaticallyEnablesLowLightBoostWhenAvailable = true
+    }
+    device.unlockForConfiguration()
+
     applyMovieConnectionConfigLocked()
   }
 
-  private func applyActiveFormatLocked(
+  private func applyBestPhotoQualityLocked(device: AVCaptureDevice) {
+    if #available(iOS 16.0, *) {
+      // Choose highest resolution supported by the active photo format
+      let maxDims = device.activeFormat.supportedMaxPhotoDimensions
+        .max { (a, b) -> Bool in (Int64(a.width) * Int64(a.height)) < (Int64(b.width) * Int64(b.height)) }
+      if let dims = maxDims {
+        photoOutput.maxPhotoDimensions = dims
+      }
+      photoOutput.maxPhotoQualityPrioritization = .quality
+    }
+  }
+
+  private func applyBestVideoFormatLocked(
     device: AVCaptureDevice,
     targetWidth: Int,
     targetHeight: Int,
@@ -421,10 +727,10 @@ public final class CineCameraController: NSObject {
   ) throws {
     let desiredFps = Double(max(24, targetFps))
     let wantLog = (colorProfile == "apple-log" || colorProfile == "log")
-    let wantHlg = (colorProfile == "hlg")
+    let wantHlg = (colorProfile == "hlg" || colorProfile == "hdr10")
 
     var bestFormat: AVCaptureDevice.Format?
-    var bestScore = -1_000_000
+    var bestScore = -10_000_000
 
     for format in device.formats {
       let dims = CMVideoFormatDescriptionGetDimensions(format.formatDescription)
@@ -435,24 +741,30 @@ public final class CineCameraController: NSObject {
       }
       if !supportsFps { continue }
 
+      // Require 16:9 ratio or very close to avoid cropping softness
+      let is16x9 = (w * 9 == h * 16)
+      let exactMatch = (w == targetWidth && h == targetHeight)
       let dimDiff = abs(w - targetWidth) + abs(h - targetHeight)
-      var score = 100_000 - dimDiff * 20
 
-      // Prefer 16:9 cinema aspect ratio
-      if w * 9 == h * 16 {
-        score += 15_000
+      var score = 100_000 - dimDiff * 25
+      if exactMatch { score += 50_000 }
+      if is16x9 { score += 25_000 }
+      if !format.isVideoBinned { score += 18_000 }
+
+      // Prefer 420v / 420f full-range crisp pixel formats
+      let subType = CMFormatDescriptionGetMediaSubType(format.formatDescription)
+      if subType == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange {
+        score += 4_000
+      } else if subType == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange && (wantLog || wantHlg) {
+        score += 8_000
       }
 
       if #available(iOS 17.0, *), wantLog && format.supportedColorSpaces.contains(.appleLog) {
-        score += 30_000
+        score += 40_000
       } else if wantHlg && format.supportedColorSpaces.contains(.HLG_BT2020) {
-        score += 20_000
-      } else if !wantLog && !wantHlg && format.supportedColorSpaces.contains(.sRGB) {
-        score += 5_000
-      }
-
-      if !format.isVideoBinned {
-        score += 1_000
+        score += 25_000
+      } else if !wantLog && !wantHlg && format.supportedColorSpaces.contains(.P3_D65) {
+        score += 6_000
       }
 
       if score > bestScore {
@@ -493,34 +805,17 @@ public final class CineCameraController: NSObject {
       }
     }
     if conn.isVideoMirroringSupported {
-      conn.isVideoMirrored = (currentLens == "front")
+      conn.automaticallyAdjustsVideoMirroring = false
+      conn.isVideoMirrored = (currentPosition == "front")
     }
   }
 
-  // MARK: - Pro Manual Camera Controls
+  // MARK: - Controls
 
-  private func resolvedActiveDevice() -> AVCaptureDevice? {
-    return activeDevice ?? resolveCameraDevice(for: currentLens)
-  }
-
-  public func switchLens(_ lens: String, completion: @escaping (Bool, String?) -> Void) {
-    sessionQueue.async { [weak self] in
-      guard let self = self else { return }
-      if self.movieOutput.isRecording {
-        DispatchQueue.main.async { completion(false, "录制过程中无法切换物理镜头") }
-        return
-      }
-      self.currentLens = lens
-      guard !self.pausedForWebRtc else {
-        DispatchQueue.main.async { completion(true, nil) }
-        return
-      }
-      do {
-        try self.configureCaptureSessionLocked()
-        DispatchQueue.main.async { completion(true, nil) }
-      } catch {
-        DispatchQueue.main.async { completion(false, error.localizedDescription) }
-      }
+  public func attachPreviewLayer(_ layer: AVCaptureVideoPreviewLayer?) {
+    activePreviewLayer = layer
+    if #available(iOS 17.0, *), let dev = activeDevice {
+      rotationCoordinator = AVCaptureDevice.RotationCoordinator(device: dev, previewLayer: layer)
     }
   }
 
@@ -528,13 +823,44 @@ public final class CineCameraController: NSObject {
     sessionQueue.async { [weak self] in
       guard let self = self else { return }
       do {
+        var needsDeviceSwitch = false
         var needsFormatReconfig = false
-        var needsLensSwitch = false
+        var pendingZoomDisplay: Double?
 
-        if let lens = settings["lens"] as? String, lens != self.currentLens {
-          self.currentLens = lens
-          needsLensSwitch = true
+        if let pos = settings["position"] as? String {
+          let norm = (pos == "front") ? "front" : "back"
+          if norm != self.currentPosition {
+            self.currentPosition = norm
+            needsDeviceSwitch = true
+          }
         }
+
+        // Legacy lens mapping -> position + virtual zoom ratio
+        if let lens = settings["lens"] as? String {
+          if lens == "front" {
+            if self.currentPosition != "front" {
+              self.currentPosition = "front"
+              needsDeviceSwitch = true
+            }
+          } else {
+            if self.currentPosition != "back" {
+              self.currentPosition = "back"
+              needsDeviceSwitch = true
+            }
+            if let backDev = self.resolveVirtualDevice(for: "back") {
+              let presets = self.computeZoomPresets(for: backDev)
+              switch lens {
+              case "ultra-wide":
+                pendingZoomDisplay = presets.first(where: { $0 < 0.9 }) ?? 0.5
+              case "telephoto":
+                pendingZoomDisplay = presets.last(where: { $0 >= 2.5 }) ?? presets.last ?? 3.0
+              default:
+                pendingZoomDisplay = 1.0
+              }
+            }
+          }
+        }
+
         if let res = settings["resolution"] as? NSDictionary,
            let w = (res["width"] as? NSNumber)?.intValue,
            let h = (res["height"] as? NSNumber)?.intValue,
@@ -559,12 +885,12 @@ public final class CineCameraController: NSObject {
           self.currentCodec = codec
         }
 
-        if needsLensSwitch && !self.movieOutput.isRecording && !self.pausedForWebRtc {
-          try self.configureCaptureSessionLocked()
-        } else if needsFormatReconfig && !self.movieOutput.isRecording && !self.pausedForWebRtc,
+        if needsDeviceSwitch && !self.movieOutput.isRecording && !self.pausedForWebRtc {
+          try self.configureCaptureSessionLocked(resetZoomToMain: (pendingZoomDisplay == nil))
+        } else if needsFormatReconfig && self.currentCaptureMode == "video" && !self.movieOutput.isRecording && !self.pausedForWebRtc,
                   let dev = self.activeDevice {
           self.session.beginConfiguration()
-          try self.applyActiveFormatLocked(
+          try self.applyBestVideoFormatLocked(
             device: dev,
             targetWidth: self.currentWidth,
             targetHeight: self.currentHeight,
@@ -574,7 +900,7 @@ public final class CineCameraController: NSObject {
           self.session.commitConfiguration()
         }
 
-        guard let device = self.resolvedActiveDevice() else {
+        guard let device = self.activeDevice else {
           DispatchQueue.main.async { completion(true, nil) }
           return
         }
@@ -589,57 +915,40 @@ public final class CineCameraController: NSObject {
               device.exposureMode = .continuousAutoExposure
             }
           } else {
-            let iso = (settings["iso"] as? NSNumber)?.floatValue ?? device.iso
-            let shutter = (settings["shutterDenominator"] as? NSNumber)?.doubleValue ?? Double(max(24, self.currentFps * 2))
-            let clampedISO = max(device.activeFormat.minISO, min(device.activeFormat.maxISO, iso))
-            let targetDuration = CMTime(value: 1, timescale: CMTimeScale(max(24, min(8000, shutter))))
-            let clampedDuration = CMTimeClampToRange(
-              targetDuration,
-              range: CMTimeRange(
-                start: device.activeFormat.minExposureDuration,
-                end: device.activeFormat.maxExposureDuration
-              )
-            )
-            device.setExposureModeCustom(duration: clampedDuration, iso: clampedISO, completionHandler: nil)
+            self.applyManualExposureLocked(device: device, settings: settings)
           }
         } else if settings["iso"] != nil || settings["shutterDenominator"] != nil {
-          let iso = (settings["iso"] as? NSNumber)?.floatValue ?? device.iso
-          let currentDenom = device.exposureDuration.seconds > 0 ? (1.0 / device.exposureDuration.seconds) : 60.0
-          let shutter = (settings["shutterDenominator"] as? NSNumber)?.doubleValue ?? currentDenom
-          let clampedISO = max(device.activeFormat.minISO, min(device.activeFormat.maxISO, iso))
-          let targetDuration = CMTime(value: 1, timescale: CMTimeScale(max(24, min(8000, shutter))))
-          let clampedDuration = CMTimeClampToRange(
-            targetDuration,
-            range: CMTimeRange(
-              start: device.activeFormat.minExposureDuration,
-              end: device.activeFormat.maxExposureDuration
-            )
-          )
-          device.setExposureModeCustom(duration: clampedDuration, iso: clampedISO, completionHandler: nil)
+          self.applyManualExposureLocked(device: device, settings: settings)
         }
 
-        // Exposure Bias (EV)
+        // EV Bias
         if let ev = (settings["exposureBias"] as? NSNumber)?.floatValue {
           let clampedEv = max(device.minExposureTargetBias, min(device.maxExposureTargetBias, ev))
           device.setExposureTargetBias(clampedEv, completionHandler: nil)
         }
 
-        // Focus: Auto vs Manual Lens Position
+        // Focus
         if let autoFocus = settings["autoFocus"] as? Bool {
           if autoFocus {
+            self.afLocked = false
             if device.isFocusModeSupported(.continuousAutoFocus) {
               device.focusMode = .continuousAutoFocus
             }
+            if device.isExposureModeSupported(.continuousAutoExposure) && settings["exposureBias"] == nil {
+              device.exposureMode = .continuousAutoExposure
+            }
           } else if device.isLockingFocusWithCustomLensPositionSupported {
+            self.afLocked = false
             let pos = (settings["focusDistance"] as? NSNumber)?.floatValue ?? device.lensPosition
             device.setFocusModeLocked(lensPosition: max(0.0, min(1.0, pos)), completionHandler: nil)
           }
         } else if let focusDist = (settings["focusDistance"] as? NSNumber)?.floatValue,
                   device.isLockingFocusWithCustomLensPositionSupported {
+          self.afLocked = false
           device.setFocusModeLocked(lensPosition: max(0.0, min(1.0, focusDist)), completionHandler: nil)
         }
 
-        // White Balance: Auto vs Manual Kelvin + Tint
+        // White Balance
         if let autoWb = settings["autoWhiteBalance"] as? Bool {
           if autoWb {
             if device.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) {
@@ -656,11 +965,16 @@ public final class CineCameraController: NSObject {
           self.applyWhiteBalanceLocked(device: device, kelvin: kelvin, tint: tint)
         }
 
-        // Zoom
-        if let zoom = (settings["zoom"] as? NSNumber)?.doubleValue {
-          let minZ = Double(device.minAvailableVideoZoomFactor)
-          let maxZ = Double(min(device.maxAvailableVideoZoomFactor, 15.0))
-          device.videoZoomFactor = CGFloat(max(minZ, min(maxZ, zoom)))
+        // Zoom (display factor)
+        let targetDisplayZoom = pendingZoomDisplay ?? (settings["zoom"] as? NSNumber)?.doubleValue
+        if let z = targetDisplayZoom {
+          let hw = self.displayToHardwareZoom(z, device: device)
+          if pendingZoomDisplay != nil {
+            device.ramp(toVideoZoomFactor: hw, withRate: 14.0)
+          } else {
+            device.videoZoomFactor = hw
+          }
+          self.lastDisplayZoom = self.hardwareToDisplayZoom(Double(hw), device: device)
         }
 
         // Torch
@@ -679,6 +993,22 @@ public final class CineCameraController: NSObject {
     }
   }
 
+  private func applyManualExposureLocked(device: AVCaptureDevice, settings: NSDictionary) {
+    let iso = (settings["iso"] as? NSNumber)?.floatValue ?? device.iso
+    let currentDenom = device.exposureDuration.seconds > 0 ? (1.0 / device.exposureDuration.seconds) : Double(max(24, currentFps * 2))
+    let shutter = (settings["shutterDenominator"] as? NSNumber)?.doubleValue ?? currentDenom
+    let clampedISO = max(device.activeFormat.minISO, min(device.activeFormat.maxISO, iso))
+    let targetDuration = CMTime(value: 1, timescale: CMTimeScale(max(24, min(8000, shutter))))
+    let clampedDuration = CMTimeClampToRange(
+      targetDuration,
+      range: CMTimeRange(
+        start: device.activeFormat.minExposureDuration,
+        end: device.activeFormat.maxExposureDuration
+      )
+    )
+    device.setExposureModeCustom(duration: clampedDuration, iso: clampedISO, completionHandler: nil)
+  }
+
   private func applyWhiteBalanceLocked(device: AVCaptureDevice, kelvin: Float, tint: Float) {
     guard device.isLockingWhiteBalanceWithCustomDeviceGainsSupported else { return }
     let tempAndTint = AVCaptureDevice.WhiteBalanceTemperatureAndTintValues(
@@ -693,54 +1023,77 @@ public final class CineCameraController: NSObject {
     device.setWhiteBalanceModeLocked(with: gains, completionHandler: nil)
   }
 
-  public func focusAtPoint(x: Double, y: Double, completion: @escaping (Bool) -> Void) {
+  public func setZoom(_ displayFactor: Double, animated: Bool, completion: @escaping (Double) -> Void) {
     sessionQueue.async { [weak self] in
-      guard let self = self, let device = self.resolvedActiveDevice() else {
-        DispatchQueue.main.async { completion(false) }
+      guard let self = self, let device = self.activeDevice else {
+        DispatchQueue.main.async { completion(displayFactor) }
         return
       }
-      let pt = CGPoint(x: max(0.0, min(1.0, x)), y: max(0.0, min(1.0, y)))
+      let hw = self.displayToHardwareZoom(displayFactor, device: device)
+      let appliedDisplay = self.hardwareToDisplayZoom(Double(hw), device: device)
+      self.lastDisplayZoom = appliedDisplay
       do {
         try device.lockForConfiguration()
-        defer { device.unlockForConfiguration() }
-        if device.isFocusPointOfInterestSupported {
-          device.focusPointOfInterest = pt
-          if device.isFocusModeSupported(.autoFocus) {
-            device.focusMode = .autoFocus
-          } else if device.isFocusModeSupported(.continuousAutoFocus) {
-            device.focusMode = .continuousAutoFocus
-          }
+        device.cancelVideoZoomRamp()
+        if animated {
+          device.ramp(toVideoZoomFactor: hw, withRate: 14.0)
+        } else {
+          device.videoZoomFactor = hw
         }
-        if device.isExposurePointOfInterestSupported {
-          device.exposurePointOfInterest = pt
-          if device.isExposureModeSupported(.autoExpose) {
-            device.exposureMode = .autoExpose
-          } else if device.isExposureModeSupported(.continuousAutoExposure) {
-            device.exposureMode = .continuousAutoExposure
-          }
-        }
-        DispatchQueue.main.async { completion(true) }
-      } catch {
-        DispatchQueue.main.async { completion(false) }
-      }
+        device.unlockForConfiguration()
+      } catch {}
+      DispatchQueue.main.async { completion(appliedDisplay) }
     }
   }
 
-  public func setZoom(_ factor: Double, completion: @escaping (Double) -> Void) {
-    sessionQueue.async { [weak self] in
-      guard let self = self, let device = self.resolvedActiveDevice() else {
-        DispatchQueue.main.async { completion(1.0) }
+  public func focusAtPoint(x: Double, y: Double, lock: Bool, completion: @escaping (Bool) -> Void) {
+    // Convert normalized view coords using previewLayer on main thread for pixel accuracy!
+    DispatchQueue.main.async { [weak self] in
+      guard let self = self else {
+        completion(false)
         return
       }
-      let minZ = Double(device.minAvailableVideoZoomFactor)
-      let maxZ = Double(min(device.maxAvailableVideoZoomFactor, 15.0))
-      let clamped = max(minZ, min(maxZ, factor))
-      do {
-        try device.lockForConfiguration()
-        device.videoZoomFactor = CGFloat(clamped)
-        device.unlockForConfiguration()
-      } catch {}
-      DispatchQueue.main.async { completion(clamped) }
+      let nx = max(0.0, min(1.0, x))
+      let ny = max(0.0, min(1.0, y))
+      let devicePoint: CGPoint
+      if let layer = self.activePreviewLayer, layer.bounds.width > 0, layer.bounds.height > 0 {
+        let layerPt = CGPoint(x: nx * layer.bounds.width, y: ny * layer.bounds.height)
+        devicePoint = layer.captureDevicePointConverted(fromLayerPoint: layerPt)
+      } else {
+        devicePoint = CGPoint(x: ny, y: 1.0 - nx)
+      }
+
+      self.sessionQueue.async {
+        guard let device = self.activeDevice else {
+          DispatchQueue.main.async { completion(false) }
+          return
+        }
+        do {
+          try device.lockForConfiguration()
+          defer { device.unlockForConfiguration() }
+          self.afLocked = lock
+          if device.isFocusPointOfInterestSupported {
+            device.focusPointOfInterest = devicePoint
+            if lock && device.isFocusModeSupported(.autoFocus) {
+              device.focusMode = .autoFocus
+            } else if device.isFocusModeSupported(.continuousAutoFocus) {
+              device.focusMode = .continuousAutoFocus
+            }
+          }
+          if device.isExposurePointOfInterestSupported {
+            device.exposurePointOfInterest = devicePoint
+            if lock && device.isExposureModeSupported(.autoExpose) {
+              device.exposureMode = .autoExpose
+            } else if device.isExposureModeSupported(.continuousAutoExposure) {
+              device.exposureMode = .continuousAutoExposure
+            }
+          }
+          device.isSubjectAreaChangeMonitoringEnabled = !lock
+          DispatchQueue.main.async { completion(true) }
+        } catch {
+          DispatchQueue.main.async { completion(false) }
+        }
+      }
     }
   }
 
@@ -773,7 +1126,7 @@ public final class CineCameraController: NSObject {
     }
   }
 
-  // MARK: - Live Telemetry & Clips Storage
+  // MARK: - Live Telemetry
 
   public func getLiveTelemetry() -> [String: Any] {
     let dev = activeDevice
@@ -781,8 +1134,9 @@ public final class CineCameraController: NSObject {
     let shutterSec = dev?.exposureDuration.seconds ?? (1.0 / 60.0)
     let shutterDenom = shutterSec > 0 ? Int(round(1.0 / shutterSec)) : 60
     let lensPos = dev?.lensPosition ?? 0.5
-    let zoom = Double(dev?.videoZoomFactor ?? 1.0)
+    let displayZoom = dev.map { hardwareToDisplayZoom(Double($0.videoZoomFactor), device: $0) } ?? lastDisplayZoom
     let evBias = dev?.exposureTargetBias ?? 0.0
+    let activeLens = resolveActiveLens(device: dev)
 
     var wbKelvin = 5600
     if let d = dev {
@@ -830,14 +1184,19 @@ public final class CineCameraController: NSObject {
       "iso": Int(round(iso)),
       "shutterDenominator": max(1, shutterDenom),
       "lensPosition": Double(lensPos),
-      "zoom": zoom,
+      "zoom": displayZoom,
       "exposureBias": Double(evBias),
       "whiteBalanceKelvin": wbKelvin,
       "audioLevelDb": Double(db),
       "batteryPercent": batteryPct,
       "freeStorageGB": (freeGB * 10).rounded() / 10.0,
       "thermalState": thermal,
-      "lens": currentLens,
+      "lens": activeLens,
+      "activeLens": activeLens,
+      "position": currentPosition,
+      "captureMode": currentCaptureMode,
+      "orientation": getCurrentOrientation(),
+      "afLocked": afLocked,
       "width": currentWidth,
       "height": currentHeight,
       "fps": currentFps,
@@ -845,9 +1204,18 @@ public final class CineCameraController: NSObject {
     ]
   }
 
+  // MARK: - Clips Storage & Thumbnails
+
   private func clipsDirectory() -> URL {
     let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
     let dir = docs.appendingPathComponent("CineLAN_Clips", isDirectory: true)
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    return dir
+  }
+
+  private func thumbsDirectory() -> URL {
+    let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first!
+    let dir = caches.appendingPathComponent("CineLAN_Thumbs", isDirectory: true)
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     return dir
   }
@@ -891,9 +1259,41 @@ public final class CineCameraController: NSObject {
     }
   }
 
+  public func getClipThumbnail(filePath: String) -> String? {
+    let url = URL(fileURLWithPath: filePath)
+    guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+    let thumbUrl = thumbsDirectory().appendingPathComponent("\(url.lastPathComponent).thumb.jpg")
+    if FileManager.default.fileExists(atPath: thumbUrl.path) {
+      return thumbUrl.absoluteString
+    }
+
+    let ext = url.pathExtension.lowercased()
+    var image: UIImage?
+    if ext == "jpg" || ext == "jpeg" || ext == "png" {
+      image = UIImage(contentsOfFile: url.path)
+    } else {
+      let asset = AVURLAsset(url: url)
+      let gen = AVAssetImageGenerator(asset: asset)
+      gen.appliesPreferredTrackTransform = true
+      gen.maximumSize = CGSize(width: 240, height: 240)
+      if let cg = try? gen.copyCGImage(at: CMTime(seconds: 0.1, preferredTimescale: 600), actualTime: nil) {
+        image = UIImage(cgImage: cg)
+      }
+    }
+    guard let img = image else { return nil }
+    let scaled = resizeImage(img, maxLongEdge: 240)
+    if let data = scaled.jpegData(compressionQuality: 0.78) {
+      try? data.write(to: thumbUrl)
+      return thumbUrl.absoluteString
+    }
+    return nil
+  }
+
   public func deleteRecordedClip(filePath: String) -> Bool {
     let url = URL(fileURLWithPath: filePath)
     guard url.path.hasPrefix(clipsDirectory().path) else { return false }
+    let thumbUrl = thumbsDirectory().appendingPathComponent("\(url.lastPathComponent).thumb.jpg")
+    try? FileManager.default.removeItem(at: thumbUrl)
     do {
       try FileManager.default.removeItem(at: url)
       return true
@@ -902,7 +1302,32 @@ public final class CineCameraController: NSObject {
     }
   }
 
-  // MARK: - Native Hardware Recording (.mov -> Documents + Photos Library)
+  private func resizeImage(_ image: UIImage, maxLongEdge: CGFloat) -> UIImage {
+    let w = image.size.width
+    let h = image.size.height
+    let longEdge = max(w, h)
+    guard longEdge > maxLongEdge else { return image }
+    let scale = maxLongEdge / longEdge
+    let targetSize = CGSize(width: (w * scale).rounded(), height: (h * scale).rounded())
+    let renderer = UIGraphicsImageRenderer(size: targetSize)
+    return renderer.image { _ in
+      image.draw(in: CGRect(origin: .zero, size: targetSize))
+    }
+  }
+
+  // MARK: - Native Hardware Recording (High-Bitrate Cinema .mov -> Documents + Photos)
+
+  private func targetVideoBitrate() -> Int {
+    let is4K = currentWidth >= 3840 || currentHeight >= 2160
+    let isHighFps = currentFps >= 50
+    if is4K {
+      return isHighFps ? 75_000_000 : 50_000_000
+    }
+    if currentWidth >= 1920 || currentHeight >= 1080 {
+      return isHighFps ? 32_000_000 : 20_000_000
+    }
+    return 10_000_000
+  }
 
   public func startLocalRecording(fileName: String, completion: @escaping ([String: Any]) -> Void) {
     sessionQueue.async { [weak self] in
@@ -931,10 +1356,16 @@ public final class CineCameraController: NSObject {
         self.applyMovieConnectionConfigLocked()
         let codecType: AVVideoCodecType = (self.currentCodec == "hevc" || self.currentColorProfile == "apple-log") ? .hevc : .h264
         if self.movieOutput.availableVideoCodecTypes.contains(codecType) {
-          self.movieOutput.setOutputSettings([AVVideoCodecKey: codecType], for: conn)
+          self.movieOutput.setOutputSettings([
+            AVVideoCodecKey: codecType,
+            AVVideoCompressionPropertiesKey: [
+              AVVideoAverageBitRateKey: self.targetVideoBitrate(),
+              AVVideoExpectedSourceFrameRateKey: self.currentFps,
+            ],
+          ], for: conn)
         }
         if #available(iOS 17.0, *) {
-          let angle = self.currentVideoRotationAngle()
+          let angle = self.captureRotationAngle()
           if conn.isVideoRotationAngleSupported(angle) {
             conn.videoRotationAngle = angle
           }
@@ -973,7 +1404,11 @@ public final class CineCameraController: NSObject {
 
   // MARK: - Native ZSL Photo Capture + Metal Skin Beauty GPU Kernel
 
-  public func captureStillPhoto(applyBeauty: Bool, completion: @escaping ([String: Any]?) -> Void) {
+  public func captureStillPhoto(
+    applyBeauty: Bool,
+    includeBase64: Bool,
+    completion: @escaping ([String: Any]?) -> Void
+  ) {
     sessionQueue.async { [weak self] in
       guard let self = self, self.session.isRunning else {
         DispatchQueue.main.async { completion(nil) }
@@ -985,25 +1420,29 @@ public final class CineCameraController: NSObject {
       }
       self.pendingPhotoCompletion = completion
       self.pendingPhotoApplyBeauty = applyBeauty || self.beautyEnabled
+      self.pendingPhotoIncludeBase64 = includeBase64
 
       let photoSettings = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.jpeg])
-      photoSettings.isHighResolutionPhotoEnabled = true
-      if let conn = self.photoOutput.connection(with: .video), #available(iOS 17.0, *) {
-        let angle = self.currentVideoRotationAngle()
-        if conn.isVideoRotationAngleSupported(angle) {
-          conn.videoRotationAngle = angle
+      if #available(iOS 16.0, *) {
+        photoSettings.maxPhotoDimensions = self.photoOutput.maxPhotoDimensions
+        photoSettings.photoQualityPrioritization = .quality
+      } else {
+        photoSettings.isHighResolutionPhotoEnabled = true
+      }
+
+      if let conn = self.photoOutput.connection(with: .video) {
+        if conn.isVideoMirroringSupported {
+          conn.automaticallyAdjustsVideoMirroring = false
+          conn.isVideoMirrored = (self.currentPosition == "front")
+        }
+        if #available(iOS 17.0, *) {
+          let angle = self.captureRotationAngle()
+          if conn.isVideoRotationAngleSupported(angle) {
+            conn.videoRotationAngle = angle
+          }
         }
       }
       self.photoOutput.capturePhoto(with: photoSettings, delegate: self)
-    }
-  }
-
-  private func currentVideoRotationAngle() -> CGFloat {
-    switch UIDevice.current.orientation {
-    case .landscapeLeft: return 0
-    case .landscapeRight: return 180
-    case .portraitUpsideDown: return 270
-    default: return 90
     }
   }
 
@@ -1175,6 +1614,7 @@ extension CineCameraController: AVCapturePhotoCaptureDelegate {
   ) {
     let completion = pendingPhotoCompletion
     let applyBeauty = pendingPhotoApplyBeauty
+    let includeBase64 = pendingPhotoIncludeBase64
     pendingPhotoCompletion = nil
 
     guard error == nil, let rawData = photo.fileDataRepresentation(), var uiImage = UIImage(data: rawData) else {
@@ -1186,7 +1626,7 @@ extension CineCameraController: AVCapturePhotoCaptureDelegate {
       uiImage = processWithMetalBeauty(image: uiImage)
     }
 
-    let jpegData = uiImage.jpegData(compressionQuality: 0.92) ?? rawData
+    let jpegData = applyBeauty ? (uiImage.jpegData(compressionQuality: 0.94) ?? rawData) : rawData
     let formatter = DateFormatter()
     formatter.dateFormat = "yyyyMMdd_HHmmss"
     let fileName = "PHOTO_\(formatter.string(from: Date())).jpg"
@@ -1196,6 +1636,12 @@ extension CineCameraController: AVCapturePhotoCaptureDelegate {
     let width = Int(uiImage.size.width * uiImage.scale)
     let height = Int(uiImage.size.height * uiImage.scale)
 
+    var b64 = ""
+    if includeBase64 {
+      let scaled = resizeImage(uiImage, maxLongEdge: 2048)
+      b64 = (scaled.jpegData(compressionQuality: 0.88) ?? jpegData).base64EncodedString()
+    }
+
     let respond: (Bool) -> Void = { saved in
       DispatchQueue.main.async {
         completion?([
@@ -1204,7 +1650,7 @@ extension CineCameraController: AVCapturePhotoCaptureDelegate {
           "fileName": fileName,
           "filePath": fileUrl.path,
           "savedToPhotos": saved,
-          "base64Jpeg": jpegData.base64EncodedString(),
+          "base64Jpeg": b64,
         ])
       }
     }

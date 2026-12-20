@@ -1,10 +1,14 @@
 apply plugin: "com.android.application"
 apply plugin: "com.facebook.react"
 
-def hermesCompilerDir = ["node", "--print", "const fs=require('fs'),p=require('path');const rn=p.dirname(fs.realpathSync(require.resolve('react-native/package.json')));p.dirname(require.resolve('hermes-compiler/package.json',{paths:[process.cwd(),rn]}))"].execute(null, rootDir.parentFile).text.trim()
+def reactNativePkgDir = ["node", "--print", "const fs=require('fs'),p=require('path');p.dirname(fs.realpathSync(require.resolve('react-native/package.json',{paths:[process.cwd()]})))"].execute(null, rootDir.parentFile).text.trim()
+def codegenPkgDir = ["node", "--print", "const fs=require('fs'),p=require('path');const rn=p.dirname(fs.realpathSync(require.resolve('react-native/package.json',{paths:[process.cwd()]})));p.dirname(fs.realpathSync(require.resolve('@react-native/codegen/package.json',{paths:[process.cwd(),rn]})))"].execute(null, rootDir.parentFile).text.trim()
+def hermesCompilerDir = ["node", "--print", "const fs=require('fs'),p=require('path');const rn=p.dirname(fs.realpathSync(require.resolve('react-native/package.json',{paths:[process.cwd()]})));p.dirname(require.resolve('hermes-compiler/package.json',{paths:[process.cwd(),rn]}))"].execute(null, rootDir.parentFile).text.trim()
 
 react {
     autolinkLibrariesWithApp()
+    reactNativeDir = file(reactNativePkgDir)
+    codegenDir = file(codegenPkgDir)
     hermesCommand = "${hermesCompilerDir}/hermesc/%OS-BIN%/hermesc"
 }
 

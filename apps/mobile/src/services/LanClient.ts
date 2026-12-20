@@ -10,6 +10,7 @@ import {
   type CameraSettings,
   type CineMessage,
   type DeviceRole,
+  type DirectorStateMessage,
   type RecordCommandMessage,
   type TallyState,
 } from '@cinelan/protocol';
@@ -23,7 +24,9 @@ export interface LanClientCallbacks {
   onRemoteRecordCommand: (cmd: RecordCommandMessage, scheduledLocalStartMs: number) => void;
   onDeviceListUpdate: (devices: CameraDeviceInfo[]) => void;
   onLatencyUpdate: (rttMs: number, offsetMs: number) => void;
-  onWelcome?: (directorId: string) => void;
+  onWelcome?: (directorId: string, directorName: string) => void;
+  onDirectorState?: (state: DirectorStateMessage) => void;
+  onWebRtcOffer?: (fromId: string, sdp: string) => void;
   onWebRtcAnswer?: (sdp: string) => void;
   onWebRtcIce?: (candidate: {
     candidate: string;
@@ -97,7 +100,13 @@ export class CineLanMobileClient {
       switch (msg.type) {
         case 'welcome':
           this.directorId = msg.directorId;
-          this.callbacks.onWelcome?.(msg.directorId);
+          this.callbacks.onWelcome?.(msg.directorId, msg.directorName);
+          break;
+        case 'director:state':
+          this.callbacks.onDirectorState?.(msg);
+          break;
+        case 'webrtc:offer':
+          this.callbacks.onWebRtcOffer?.(msg.fromId, msg.sdp);
           break;
         case 'webrtc:answer':
           this.callbacks.onWebRtcAnswer?.(msg.sdp);
@@ -180,6 +189,10 @@ export class CineLanMobileClient {
 
   getDirectorId(): string {
     return this.directorId;
+  }
+
+  getOffsetMs(): number {
+    return Math.round(this.clockSync.getOffsetMs());
   }
 
   send(msg: CineMessage): void {
