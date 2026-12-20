@@ -22,11 +22,11 @@
       "versions": [
         {
           "version": "0.1.0",
-          "buildVersion": "4",
-          "date": "2026-12-20T05:17:21Z",
-          "localizedDescription": "v0.1.0 (build 4): Redesigned camera UI with react-native-paper & lucide icons, Photo/Video mode switch, CoreMotion/gravity orientation tracking (works with Portrait Lock on), virtual multi-camera physical lens switching & pinch-to-zoom, sharp cinema video bitrates, keep-screen-awake, and rebuilt ATEM-style Mobile Director with live PGM/Multiview WebRTC monitoring.",
+          "buildVersion": "5",
+          "date": "2026-12-20T05:26:20Z",
+          "localizedDescription": "v0.1.0 (build 5): Apple-style sliding logarithmic zoom ruler with mm readout, landscape-reflowed Pro telemetry strip & zoom wheel, fully rotated pinch/toast pills, dead-center shutter alignment, and crisp upright bottom sheets in both portrait & landscape.",
           "downloadURL": "https://github.com/recode2025/CineLAN/releases/download/v0.1.0/CineLAN-0.1.0-ios-unsigned.ipa",
-          "size": 14735252,
+          "size": 14746848,
           "minOSVersion": "15.1"
         }
       ],
