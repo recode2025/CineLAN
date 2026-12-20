@@ -22,11 +22,11 @@
       "versions": [
         {
           "version": "0.1.0",
-          "buildVersion": "1",
-          "date": "2026-12-20T04:20:00Z",
-          "localizedDescription": "Initial v0.1.0 release with AVFoundation Pro controls, Metal skin beauty filter, LAN/Hotspot WebRTC streaming, and dual Camera/Director modes.",
+          "buildVersion": "2",
+          "date": "2026-12-20T04:40:51Z",
+          "localizedDescription": "v0.1.0 (build 2): Adopt UIScene lifecycle (SceneDelegate + UIApplicationSceneManifest) to fix immediate launch crash on iOS 27+.",
           "downloadURL": "https://github.com/recode2025/CineLAN/releases/download/v0.1.0/CineLAN-0.1.0-ios-unsigned.ipa",
-          "size": 13587069,
+          "size": 13586582,
           "minOSVersion": "15.1"
         }
       ],
