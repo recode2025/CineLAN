@@ -8,7 +8,10 @@ import com.facebook.react.uimanager.ViewManager
 class CineCameraPackage : ReactPackage {
     @Deprecated("Migrate to BaseReactPackage")
     override fun createNativeModules(reactContext: ReactApplicationContext): List<NativeModule> =
-        listOf(CineCameraModule(reactContext))
+        listOf(
+            CineCameraModule(reactContext),
+            CineLanServerModule(reactContext),
+        )
 
     override fun createViewManagers(reactContext: ReactApplicationContext): List<ViewManager<*, *>> =
         listOf(CineCameraPreviewManager())

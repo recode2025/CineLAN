@@ -15,6 +15,10 @@
 		2A1E9B4C7D6F5E8A12345678 /* CineCameraPreviewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A1E9B4C7D6F5E8A87654321 /* CineCameraPreviewView.swift */; };
 		314BD372B226243105D03697 /* SkinBeautyMetalFilter.metal in Sources */ = {isa = PBXBuildFile; fileRef = 64CFF785E7320E70A5548556 /* SkinBeautyMetalFilter.metal */; };
 		3B9BACB1726BEC8095815767 /* CineCameraModule.m in Sources */ = {isa = PBXBuildFile; fileRef = F19983C71CC5F9C215FE8D78 /* CineCameraModule.m */; };
+		7C1A2B3C4D5E6F708192A001 /* CineLanWebSocketServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C1A2B3C4D5E6F708192B001 /* CineLanWebSocketServer.swift */; };
+		7C1A2B3C4D5E6F708192A002 /* CineLanServerModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C1A2B3C4D5E6F708192B002 /* CineLanServerModule.swift */; };
+		7C1A2B3C4D5E6F708192A003 /* CineLanServerModule.m in Sources */ = {isa = PBXBuildFile; fileRef = 7C1A2B3C4D5E6F708192B003 /* CineLanServerModule.m */; };
+		7C1A2B3C4D5E6F708192A004 /* Network.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7C1A2B3C4D5E6F708192B004 /* Network.framework */; };
 		3FEFDC2D1C058A6CCBF18C96 /* CoreVideo.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 28E6DA80B711066C75C97950 /* CoreVideo.framework */; };
 		4D651087CA2A875A127553CC /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 2B90C3E40A4B1DD44F364726 /* Foundation.framework */; };
 		553DC718478EC1591D26FFB7 /* MetalKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 023F7E2326BAF0E5522B78A2 /* MetalKit.framework */; };
@@ -47,6 +51,10 @@
 		E935D2C344FF5B03C6AC710C /* Assets.xcassets */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		EAC0A13347F637FDB0982AE3 /* CoreMedia.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreMedia.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS.sdk/System/Library/Frameworks/CoreMedia.framework; sourceTree = DEVELOPER_DIR; };
 		F19983C71CC5F9C215FE8D78 /* CineCameraModule.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = CineCameraModule.m; sourceTree = "<group>"; };
+		7C1A2B3C4D5E6F708192B001 /* CineLanWebSocketServer.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CineLanWebSocketServer.swift; sourceTree = "<group>"; };
+		7C1A2B3C4D5E6F708192B002 /* CineLanServerModule.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CineLanServerModule.swift; sourceTree = "<group>"; };
+		7C1A2B3C4D5E6F708192B003 /* CineLanServerModule.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = CineLanServerModule.m; sourceTree = "<group>"; };
+		7C1A2B3C4D5E6F708192B004 /* Network.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Network.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS.sdk/System/Library/Frameworks/Network.framework; sourceTree = DEVELOPER_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -61,6 +69,7 @@
 				00FD3F937C260B9E62D19BFD /* Metal.framework in Frameworks */,
 				553DC718478EC1591D26FFB7 /* MetalKit.framework in Frameworks */,
 				01D27D2EBBC3556768387939 /* UIKit.framework in Frameworks */,
+				7C1A2B3C4D5E6F708192A004 /* Network.framework in Frameworks */,
 				9F1A3C45DE21CC1B1C0FF4F0 /* libPods-CineLAN.a in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -99,6 +108,7 @@
 				AA09CD78DBD8BAEF3E71669D /* Metal.framework */,
 				023F7E2326BAF0E5522B78A2 /* MetalKit.framework */,
 				8662E4B8CC40CAAC2BB4C7B0 /* UIKit.framework */,
+				7C1A2B3C4D5E6F708192B004 /* Network.framework */,
 			);
 			name = iOS;
 			sourceTree = "<group>";
@@ -110,6 +120,9 @@
 				2A1E9B4C7D6F5E8A87654321 /* CineCameraPreviewView.swift */,
 				B6AF57186BD2AECEA38C2DA3 /* CineCameraModule.swift */,
 				F19983C71CC5F9C215FE8D78 /* CineCameraModule.m */,
+				7C1A2B3C4D5E6F708192B001 /* CineLanWebSocketServer.swift */,
+				7C1A2B3C4D5E6F708192B002 /* CineLanServerModule.swift */,
+				7C1A2B3C4D5E6F708192B003 /* CineLanServerModule.m */,
 				64CFF785E7320E70A5548556 /* SkinBeautyMetalFilter.metal */,
 			);
 			name = CineCameraModule;
@@ -308,6 +321,9 @@
 				2A1E9B4C7D6F5E8A12345678 /* CineCameraPreviewView.swift in Sources */,
 				C41403395D7E942A7781DA58 /* CineCameraModule.swift in Sources */,
 				3B9BACB1726BEC8095815767 /* CineCameraModule.m in Sources */,
+				7C1A2B3C4D5E6F708192A001 /* CineLanWebSocketServer.swift in Sources */,
+				7C1A2B3C4D5E6F708192A002 /* CineLanServerModule.swift in Sources */,
+				7C1A2B3C4D5E6F708192A003 /* CineLanServerModule.m in Sources */,
 				314BD372B226243105D03697 /* SkinBeautyMetalFilter.metal in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

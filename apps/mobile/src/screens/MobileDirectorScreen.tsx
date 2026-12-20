@@ -3,35 +3,30 @@ import {
   Platform,
   Pressable,
   ScrollView,
+  Share,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import Slider from '@react-native-community/slider';
-import {
-  Button,
-  Chip,
-  SegmentedButtons,
-  Surface,
-  Switch,
-  TextInput,
-} from 'react-native-paper';
+import { Button, Switch, TextInput } from 'react-native-paper';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   Camera,
-  Check,
+  ChevronLeft,
   Circle,
+  FileCode2,
   Grid2X2,
   Monitor,
-  MonitorPlay,
+  Power,
+  QrCode,
   RefreshCw,
-  Scissors,
+  Share2,
   Smartphone,
   Sparkles,
   Square,
   Tv,
-  Video,
-  Wand2,
   Wifi,
   X,
   Zap,
@@ -43,22 +38,46 @@ import type {
   DirectorStateMessage,
   RecordingMode,
 } from '@cinelan/protocol';
+import { QrCodeMatrix } from '../components/QrCodeMatrix';
 import { CineLanMobileClient } from '../services/LanClient';
+import { MobileDirectorHost, type HostSnapshot } from '../services/MobileDirectorHost';
 import { WebRtcMonitorClient } from '../services/WebRtcMonitorClient';
-import { COLORS } from '../theme';
 
 interface MobileDirectorScreenProps {
   onSwitchToCamera: () => void;
 }
 
+type DirectorMode = 'host' | 'desktop';
+
 const COMPOSITE_PRESETS: Array<{ id: CompositeLayoutPreset; label: string }> = [
-  { id: 'pip-br', label: '画中画(右下)' },
-  { id: 'pip-bl', label: '画中画(左下)' },
-  { id: 'split-h', label: '左右二分' },
-  { id: 'split-v', label: '上下二分' },
-  { id: 'triple', label: '一大两小' },
-  { id: 'quad', label: '四宫格' },
+  { id: 'pip-br', label: 'PiP 右下' },
+  { id: 'pip-bl', label: 'PiP 左下' },
+  { id: 'split-h', label: '左右' },
+  { id: 'split-v', label: '上下' },
+  { id: 'triple', label: '三画' },
+  { id: 'quad', label: '四宫' },
 ];
+
+const INITIAL_HOST_SNAPSHOT: HostSnapshot = {
+  running: false,
+  port: 9876,
+  primaryIp: '',
+  ips: [],
+  wsUrl: '',
+  token: '',
+  programId: '',
+  previewId: '',
+  isRecording: false,
+  recordingStartedAtMs: 0,
+  takeName: '',
+  cutCount: 0,
+  cameras: [],
+  lastEdlFileName: null,
+  lastEdlPath: null,
+  lastEdlUri: null,
+  lastEdlText: null,
+  statusNote: '未启动',
+};
 
 function formatElapsed(ms: number): string {
   const sec = Math.max(0, Math.floor(ms / 1000));
@@ -69,33 +88,66 @@ function formatElapsed(ms: number): string {
   return `${pad(h)}:${pad(m)}:${pad(s)}`;
 }
 
-/**
- * Rebuilt ATEM-style Wireless Switcher & Live Monitor for CineLAN Mobile.
- * Desktop Electron Hub is the single source of truth:
- * - Receives live WebRTC PGM + Multiview video streams directly from desktop canvases.
- * - Tap any multiview tile to preview, double-tap to CUT-TO live!
- * - Big tactile CUT / AUTO / REC / Photo / Sync buttons dispatch `director:command`.
- * - Full remote camera control (ISO / Shutter / WB / Torch / Beauty / Capture) for phone sources.
- */
+// Matte broadcast console palette — restrained, hardware-grade, zero neon glow.
+const DECK = {
+  bg: '#09090b',
+  panel: '#121215',
+  key: '#1a1a1e',
+  keyHi: '#242429',
+  line: 'rgba(255,255,255,0.09)',
+  lineStrong: 'rgba(255,255,255,0.16)',
+  text: '#f4f4f5',
+  muted: '#a1a1aa',
+  dim: '#63636b',
+  pgm: '#dc2626',
+  pgmBg: 'rgba(220,38,38,0.16)',
+  pvw: '#16a34a',
+  pvwBg: 'rgba(22,163,74,0.16)',
+  amber: '#d97706',
+  amberBg: 'rgba(217,119,6,0.16)',
+};
+
 export const MobileDirectorScreen: React.FC<MobileDirectorScreenProps> = ({
   onSwitchToCamera,
 }) => {
   const insets = useSafeAreaInsets();
+  const { width: winW } = useWindowDimensions();
+
+  const [directorMode, setDirectorMode] = useState<DirectorMode>('host');
+  const [showQr, setShowQr] = useState(true);
+  const [clockTick, setClockTick] = useState(0);
+
+  // Standalone Phone-as-Host state
+  const [hostSnap, setHostSnap] = useState<HostSnapshot>(INITIAL_HOST_SNAPSHOT);
+  const hostRef = useRef<MobileDirectorHost | null>(null);
+  const lastHostTapRef = useRef<{ id: string; at: number }>({ id: '', at: 0 });
+
+  // Desktop Client state
   const [wsUrl, setWsUrl] = useState('ws://192.168.1.100:9876/ws');
   const [token, setToken] = useState('');
-  const [status, setStatus] = useState<'disconnected' | 'connecting' | 'connected'>('disconnected');
+  const [clientStatus, setClientStatus] = useState<'disconnected' | 'connecting' | 'connected'>('disconnected');
   const [rttMs, setRttMs] = useState(0);
-  const [monitorView, setMonitorView] = useState<'pgm' | 'mv' | 'split'>('split');
+  const [monitorView, setMonitorView] = useState<'split' | 'pgm' | 'mv'>('split');
   const [dirState, setDirState] = useState<DirectorStateMessage | null>(null);
   const [allDevices, setAllDevices] = useState<CameraDeviceInfo[]>([]);
   const [pgmStreamUrl, setPgmStreamUrl] = useState<string | null>(null);
   const [mvStreamUrl, setMvStreamUrl] = useState<string | null>(null);
-  const [clockTick, setClockTick] = useState(0);
-
   const clientRef = useRef<CineLanMobileClient | null>(null);
   const monitorRef = useRef<WebRtcMonitorClient | null>(null);
   const lastTileTapRef = useRef<{ id: string; at: number }>({ id: '', at: 0 });
 
+  // Initialize Standalone Host engine
+  useEffect(() => {
+    const hostName = Platform.OS === 'ios' ? 'iPhone 独立导播台' : 'Android 独立导播台';
+    const host = new MobileDirectorHost(hostName, (snap) => setHostSnap(snap));
+    hostRef.current = host;
+    void host.start(9876);
+    return () => {
+      void host.stop();
+    };
+  }, []);
+
+  // Initialize Desktop Hub client engine
   useEffect(() => {
     const id = `mobile-director-${Math.random().toString(36).slice(2, 7)}`;
     const monitor = new WebRtcMonitorClient(({ programStreamUrl, multiviewStreamUrl }) => {
@@ -106,7 +158,7 @@ export const MobileDirectorScreen: React.FC<MobileDirectorScreenProps> = ({
 
     const client = new CineLanMobileClient(id, {
       onStatusChange: (st) => {
-        setStatus(st);
+        setClientStatus(st);
         if (st === 'disconnected') {
           monitor.stop();
           setDirState(null);
@@ -144,13 +196,72 @@ export const MobileDirectorScreen: React.FC<MobileDirectorScreenProps> = ({
     };
   }, []);
 
-  // Refresh live recording timer every 250ms while recording
+  // Live timer tick during recording
   useEffect(() => {
-    if (!dirState?.isRecording) return;
+    const active = directorMode === 'host' ? hostSnap.isRecording : Boolean(dirState?.isRecording);
+    if (!active) return;
     const t = setInterval(() => setClockTick((c) => c + 1), 250);
     return () => clearInterval(t);
-  }, [dirState?.isRecording]);
+  }, [dirState?.isRecording, directorMode, hostSnap.isRecording]);
 
+  const handleLeave = () => {
+    monitorRef.current?.stop();
+    clientRef.current?.disconnect();
+    void hostRef.current?.stop();
+    onSwitchToCamera();
+  };
+
+  // Switch cleanly between Host & Desktop client modes
+  const handleSwitchDirectorMode = (next: DirectorMode) => {
+    if (next === directorMode) return;
+    setDirectorMode(next);
+    if (next === 'desktop') {
+      void hostRef.current?.stop();
+    } else {
+      monitorRef.current?.stop();
+      clientRef.current?.disconnect();
+      void hostRef.current?.start(9876);
+    }
+  };
+
+  // Standalone host helpers
+  const hostElapsedMs = useMemo(() => {
+    if (!hostSnap.isRecording || !hostSnap.recordingStartedAtMs) return 0;
+    return Math.max(0, Date.now() - hostSnap.recordingStartedAtMs + clockTick * 0);
+  }, [clockTick, hostSnap.isRecording, hostSnap.recordingStartedAtMs]);
+
+  const hostPgmCam = hostSnap.cameras.find((c) => c.deviceId === hostSnap.programId) ?? null;
+  const hostSelectedCam =
+    hostSnap.cameras.find((c) => c.deviceId === (hostSnap.previewId || hostSnap.programId)) ?? null;
+  const hostQrPayload = hostSnap.wsUrl
+    ? JSON.stringify({ wsUrl: hostSnap.wsUrl, token: hostSnap.token })
+    : '';
+
+  const handleHostTileTap = (deviceId: string) => {
+    const now = Date.now();
+    if (lastHostTapRef.current.id === deviceId && now - lastHostTapRef.current.at < 350) {
+      hostRef.current?.cutTo(deviceId);
+      lastHostTapRef.current = { id: '', at: 0 };
+    } else {
+      hostRef.current?.setPreview(deviceId);
+      lastHostTapRef.current = { id: deviceId, at: now };
+    }
+  };
+
+  const handleShareEdl = async () => {
+    if (!hostSnap.lastEdlText) return;
+    try {
+      await Share.share(
+        Platform.OS === 'ios' && hostSnap.lastEdlUri
+          ? { title: hostSnap.lastEdlFileName || 'CineLAN.edl', url: hostSnap.lastEdlUri }
+          : { title: hostSnap.lastEdlFileName || 'CineLAN.edl', message: hostSnap.lastEdlText }
+      );
+    } catch {
+      // user cancelled
+    }
+  };
+
+  // Desktop client helpers
   const sendCommand = (
     action:
       | 'set-preview'
@@ -175,8 +286,8 @@ export const MobileDirectorScreen: React.FC<MobileDirectorScreenProps> = ({
     });
   };
 
-  const handleToggleConnect = () => {
-    if (status === 'connected' || status === 'connecting') {
+  const handleToggleDesktopConnect = () => {
+    if (clientStatus === 'connected' || clientStatus === 'connecting') {
       monitorRef.current?.stop();
       clientRef.current?.disconnect();
       return;
@@ -184,15 +295,15 @@ export const MobileDirectorScreen: React.FC<MobileDirectorScreenProps> = ({
     clientRef.current?.connect({
       wsUrl: wsUrl.trim(),
       name: Platform.OS === 'ios' ? 'iPhone 导播台' : 'Android 导播台',
-      model: Platform.OS === 'ios' ? 'iOS ATEM Switcher' : 'Android ATEM Switcher',
+      model: Platform.OS === 'ios' ? 'iOS Switcher' : 'Android Switcher',
       role: 'director',
       token: token.trim() || undefined,
     });
   };
 
-  const handleMultiviewTap = (slotId: string) => {
+  const handleDesktopTileTap = (slotId: string) => {
     const now = Date.now();
-    if (lastTileTapRef.current.id === slotId && now - lastTileTapRef.current.at < 360) {
+    if (lastTileTapRef.current.id === slotId && now - lastTileTapRef.current.at < 350) {
       sendCommand('cut-to', { deviceId: slotId });
       lastTileTapRef.current = { id: '', at: 0 };
     } else {
@@ -201,102 +312,427 @@ export const MobileDirectorScreen: React.FC<MobileDirectorScreenProps> = ({
     }
   };
 
-  const elapsedMs = useMemo(() => {
+  const desktopElapsedMs = useMemo(() => {
     if (!dirState?.isRecording || !dirState.recordingStartedAtMs) return 0;
     const estServerNow = Date.now() - (clientRef.current?.getOffsetMs() ?? 0);
     return Math.max(0, estServerNow - dirState.recordingStartedAtMs + clockTick * 0);
   }, [clockTick, dirState?.isRecording, dirState?.recordingStartedAtMs]);
 
-  const sources = dirState?.sources ?? [];
-  const selectedId = dirState?.previewId || dirState?.programId || '';
-  const selectedCamera = allDevices.find((d) => d.id === selectedId && d.role !== 'director');
+  const desktopSources = dirState?.sources ?? [];
+  const desktopSelectedId = dirState?.previewId || dirState?.programId || '';
+  const desktopSelectedCam = allDevices.find(
+    (d) => d.id === desktopSelectedId && d.role !== 'director'
+  );
 
-  const sendCameraPatch = (deviceId: string, patch: Record<string, unknown>) => {
-    clientRef.current?.send({
-      type: 'camera:set-settings',
-      deviceId,
-      patch,
-    });
-  };
-
-  const sendBeautyPatch = (deviceId: string, patch: Record<string, unknown>) => {
-    clientRef.current?.send({
-      type: 'camera:set-beauty',
-      deviceId,
-      patch,
-    });
-  };
-
-  const sourceKindIcon = (kind: string, color: string) => {
-    switch (kind) {
-      case 'phone':
-        return <Smartphone size={13} color={color} />;
-      case 'local':
-        return <Camera size={13} color={color} />;
-      case 'screen':
-        return <Monitor size={13} color={color} />;
-      default:
-        return <Tv size={13} color={color} />;
-    }
-  };
+  const mvTileW = Math.floor((winW - 24 - 16 - 8) / 2);
 
   return (
     <View style={[styles.root, { paddingTop: Math.max(insets.top, 8) }]}>
-      {/* HEADER */}
+      {/* COMPACT BROADCAST HEADER */}
       <View style={styles.header}>
-        <View style={{ flex: 1 }}>
-          <View style={styles.headerTitleRow}>
-            <View
-              style={[
-                styles.statusDot,
-                {
-                  backgroundColor:
-                    status === 'connected'
-                      ? COLORS.green
-                      : status === 'connecting'
-                        ? COLORS.amber
-                        : COLORS.textDim,
-                },
-              ]}
-            />
-            <Text style={styles.title}>
-              {dirState?.directorName ?? 'CineLAN 无线导播台'}
+        <Pressable style={styles.backBtn} onPress={handleLeave}>
+          <ChevronLeft size={18} color={DECK.text} />
+          <Text style={styles.backText}>相机</Text>
+        </Pressable>
+
+        <View style={styles.modeSeg}>
+          <Pressable
+            style={[styles.modeSegItem, directorMode === 'host' && styles.modeSegItemActive]}
+            onPress={() => handleSwitchDirectorMode('host')}
+          >
+            <Text style={[styles.modeSegText, directorMode === 'host' && styles.modeSegTextActive]}>
+              独立主机
             </Text>
-          </View>
-          <Text style={styles.subtitle}>
-            {status === 'connected'
-              ? `${dirState?.masterProfileLabel || '在线'} · RTT ${rttMs}ms · ${sources.length} 路输入`
-              : '连接桌面导播台以开启实时监看与无线切换'}
+          </Pressable>
+          <Pressable
+            style={[styles.modeSegItem, directorMode === 'desktop' && styles.modeSegItemActive]}
+            onPress={() => handleSwitchDirectorMode('desktop')}
+          >
+            <Text style={[styles.modeSegText, directorMode === 'desktop' && styles.modeSegTextActive]}>
+              连电脑
+            </Text>
+          </Pressable>
+        </View>
+
+        <View style={styles.statusChip}>
+          <View
+            style={[
+              styles.statusDot,
+              {
+                backgroundColor:
+                  directorMode === 'host'
+                    ? hostSnap.running
+                      ? DECK.pvw
+                      : DECK.dim
+                    : clientStatus === 'connected'
+                      ? DECK.pvw
+                      : clientStatus === 'connecting'
+                        ? DECK.amber
+                        : DECK.dim,
+              },
+            ]}
+          />
+          <Text style={styles.statusChipText}>
+            {directorMode === 'host'
+              ? `${hostSnap.cameras.length} 机`
+              : clientStatus === 'connected'
+                ? `${rttMs}ms`
+                : '离线'}
           </Text>
         </View>
-        <Button
-          mode="outlined"
-          compact
-          icon={() => <Camera size={14} color={COLORS.amber} />}
-          onPress={() => {
-            monitorRef.current?.stop();
-            clientRef.current?.disconnect();
-            onSwitchToCamera();
-          }}
-        >
-          回相机
-        </Button>
       </View>
 
-      {/* DISCONNECTED VIEW */}
-      {status !== 'connected' ? (
-        <ScrollView contentContainerStyle={styles.body}>
-          <Surface style={styles.card} elevation={2}>
-            <View style={styles.cardTitleRow}>
-              <Wifi size={16} color={COLORS.cyan} />
-              <Text style={styles.cardTitle}>接入电脑端导播中心</Text>
+      {/* ==================== MODE A: STANDALONE PHONE-AS-HOST ==================== */}
+      {directorMode === 'host' && (
+        <ScrollView
+          contentContainerStyle={[
+            styles.scrollBody,
+            { paddingBottom: Math.max(insets.bottom, 14) + 12 },
+          ]}
+          showsVerticalScrollIndicator={false}
+        >
+          {/* Server Bar */}
+          <View style={styles.panel}>
+            <View style={styles.rowBetween}>
+              <View style={{ flex: 1, gap: 2 }}>
+                <Text style={styles.monoAddr} numberOfLines={1}>
+                  {hostSnap.running ? hostSnap.wsUrl : hostSnap.statusNote}
+                </Text>
+                <Text style={styles.metaText}>
+                  {hostSnap.running
+                    ? `口令 ${hostSnap.token} · 端口 ${hostSnap.port}`
+                    : 'Wi-Fi 或个人热点内直连，无需电脑'}
+                </Text>
+              </View>
+              <View style={styles.actionRow}>
+                <Pressable
+                  style={[styles.iconKey, showQr && styles.iconKeyActive]}
+                  onPress={() => setShowQr((v) => !v)}
+                >
+                  <QrCode size={15} color={showQr ? '#000' : DECK.text} />
+                </Pressable>
+                <Pressable
+                  style={styles.iconKey}
+                  onPress={() => hostRef.current?.regenerateToken()}
+                >
+                  <RefreshCw size={14} color={DECK.muted} />
+                </Pressable>
+                <Pressable
+                  style={[styles.iconKey, hostSnap.running && styles.iconKeyOn]}
+                  onPress={() =>
+                    hostSnap.running ? void hostRef.current?.stop() : void hostRef.current?.start(9876)
+                  }
+                >
+                  <Power size={15} color={hostSnap.running ? '#fff' : DECK.text} />
+                </Pressable>
+              </View>
             </View>
-            <Text style={styles.hint}>
-              打开 macOS / Windows 上的 CineLAN Director，查看顶栏 IP 与 Token 后在下方填入。连接后本机将接收实时 PGM 主监看与多机位画面墙，并可直接执行切换与同步录制。
-            </Text>
+
+            {/* Pairing QR */}
+            {showQr && hostSnap.running && hostQrPayload !== '' && (
+              <View style={styles.qrBlock}>
+                <QrCodeMatrix value={hostQrPayload} size={154} />
+                <View style={styles.qrMeta}>
+                  <Text style={styles.qrTitle}>机位手机扫码直连</Text>
+                  <Text style={styles.metaText}>
+                    开启热点或同 Wi-Fi 后，在相机右上角点扫码对准此码。
+                  </Text>
+                  {hostSnap.ips.length > 1 && (
+                    <Text style={styles.metaDim}>其他地址：{hostSnap.ips.join(' / ')}</Text>
+                  )}
+                </View>
+              </View>
+            )}
+          </View>
+
+          {/* PGM Program Monitor */}
+          <View style={[styles.monitorBox, hostSnap.isRecording && styles.monitorRec]}>
+            {hostPgmCam?.streamUrl ? (
+              <RTCView streamURL={hostPgmCam.streamUrl} style={styles.monitorVideo} objectFit="contain" />
+            ) : (
+              <View style={styles.monitorEmpty}>
+                <Tv size={24} color={DECK.dim} />
+                <Text style={styles.emptyText}>
+                  {hostSnap.cameras.length === 0 ? '等待机位接入' : '等待主切画面'}
+                </Text>
+              </View>
+            )}
+            <View style={[styles.tallyTag, { backgroundColor: DECK.pgm }]}>
+              <Text style={styles.tallyTagText}>
+                PGM{hostPgmCam ? ` · ${hostPgmCam.info.name}` : ''}
+              </Text>
+            </View>
+            {hostSnap.isRecording && (
+              <View style={styles.recBadge}>
+                <View style={styles.recDot} />
+                <Text style={styles.tallyTagText}>
+                  {formatElapsed(hostElapsedMs)} · {hostSnap.cutCount} 切
+                </Text>
+              </View>
+            )}
+          </View>
+
+          {/* Direct P2P Multiview Tiles */}
+          <View style={styles.panel}>
+            <View style={styles.rowBetween}>
+              <Text style={styles.sectionLabel}>多机位监看 ({hostSnap.cameras.length})</Text>
+              <Text style={styles.metaDim}>单击预监 · 双击直切</Text>
+            </View>
+            {hostSnap.cameras.length === 0 ? (
+              <View style={styles.emptySlot}>
+                <Text style={styles.emptyText}>建议直连 2–3 台机位（P2P 低延迟）</Text>
+              </View>
+            ) : (
+              <View style={styles.mvGrid}>
+                {hostSnap.cameras.map((cam, idx) => {
+                  const isPgm = cam.deviceId === hostSnap.programId;
+                  const isPvw = cam.deviceId === hostSnap.previewId && !isPgm;
+                  return (
+                    <Pressable
+                      key={cam.deviceId}
+                      style={[
+                        styles.mvTile,
+                        { width: mvTileW },
+                        isPgm && { borderColor: DECK.pgm },
+                        isPvw && { borderColor: DECK.pvw },
+                      ]}
+                      onPress={() => handleHostTileTap(cam.deviceId)}
+                    >
+                      {cam.streamUrl ? (
+                        <RTCView
+                          streamURL={cam.streamUrl}
+                          style={styles.mvVideo}
+                          objectFit="cover"
+                        />
+                      ) : (
+                        <View style={styles.mvEmpty}>
+                          <Smartphone size={18} color={DECK.dim} />
+                        </View>
+                      )}
+                      <View style={styles.mvLabelBar}>
+                        <Text style={styles.mvIdx}>{idx + 1}</Text>
+                        <Text style={styles.mvName} numberOfLines={1}>
+                          {cam.info.name}
+                        </Text>
+                        {(isPgm || isPvw) && (
+                          <View
+                            style={[
+                              styles.mvTallyPill,
+                              { backgroundColor: isPgm ? DECK.pgm : DECK.pvw },
+                            ]}
+                          >
+                            <Text style={styles.mvTallyText}>{isPgm ? 'PGM' : 'PVW'}</Text>
+                          </View>
+                        )}
+                      </View>
+                      {cam.ackStatus === 'rec-ok' && (
+                        <View style={styles.isoDot} />
+                      )}
+                    </Pressable>
+                  );
+                })}
+              </View>
+            )}
+          </View>
+
+          {/* Hardware Switcher Transport */}
+          <View style={styles.transportRow}>
+            <Pressable
+              style={[styles.transportBtn, styles.btnCut]}
+              onPress={() => hostRef.current?.cut()}
+            >
+              <Text style={styles.transportMain}>CUT</Text>
+              <Text style={styles.transportSub}>硬切</Text>
+            </Pressable>
+            <Pressable
+              style={[styles.transportBtn, styles.btnAuto]}
+              onPress={() => hostRef.current?.autoDissolve()}
+            >
+              <Text style={styles.transportMain}>AUTO</Text>
+              <Text style={styles.transportSub}>叠化</Text>
+            </Pressable>
+            <Pressable
+              style={[
+                styles.transportBtn,
+                hostSnap.isRecording ? styles.btnStop : styles.btnRec,
+              ]}
+              onPress={() =>
+                hostSnap.isRecording
+                  ? void hostRef.current?.stopRecording()
+                  : hostRef.current?.startRecording(30)
+              }
+            >
+              {hostSnap.isRecording ? (
+                <Square size={15} color="#fff" fill="#fff" />
+              ) : (
+                <Circle size={15} color="#fff" fill="#fff" />
+              )}
+              <Text style={styles.transportSub}>
+                {hostSnap.isRecording ? '停止/导EDL' : '同期开录'}
+              </Text>
+            </Pressable>
+          </View>
+
+          {/* EDL Export Strip */}
+          {hostSnap.lastEdlText && (
+            <View style={styles.panel}>
+              <View style={styles.rowBetween}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
+                  <FileCode2 size={15} color={DECK.amber} />
+                  <Text style={styles.monoAddr} numberOfLines={1}>
+                    {hostSnap.lastEdlFileName || 'timeline.edl'}
+                  </Text>
+                </View>
+                <Pressable style={styles.shareBtn} onPress={() => void handleShareEdl()}>
+                  <Share2 size={13} color="#000" />
+                  <Text style={styles.shareBtnText}>导出共享</Text>
+                </Pressable>
+              </View>
+              <Text style={styles.edlPreview} numberOfLines={4}>
+                {hostSnap.lastEdlText.trim()}
+              </Text>
+            </View>
+          )}
+
+          {/* Selected Camera Remote Control */}
+          {hostSelectedCam && (
+            <View style={styles.panel}>
+              <View style={styles.rowBetween}>
+                <Text style={styles.sectionLabel}>机位遥控 · {hostSelectedCam.info.name}</Text>
+                <Pressable
+                  style={styles.smallAction}
+                  onPress={() =>
+                    hostRef.current?.triggerCapturePhoto(
+                      hostSelectedCam.deviceId,
+                      Boolean(hostSelectedCam.info.beauty?.enabled)
+                    )
+                  }
+                >
+                  <Camera size={13} color={DECK.text} />
+                  <Text style={styles.smallActionText}>抓拍</Text>
+                </Pressable>
+              </View>
+
+              <View style={styles.controlLine}>
+                <Text style={styles.ctrlLabel}>ISO {hostSelectedCam.info.settings.iso}</Text>
+                <Slider
+                  style={{ flex: 1, height: 30 }}
+                  minimumValue={50}
+                  maximumValue={3200}
+                  step={50}
+                  value={hostSelectedCam.info.settings.iso}
+                  minimumTrackTintColor={DECK.amber}
+                  maximumTrackTintColor="#2e2e34"
+                  thumbTintColor={DECK.amber}
+                  onSlidingComplete={(val) =>
+                    hostRef.current?.sendCameraSettings(hostSelectedCam.deviceId, {
+                      autoExposure: false,
+                      iso: Math.round(val),
+                    })
+                  }
+                />
+              </View>
+
+              <View style={styles.controlLine}>
+                <Text style={styles.ctrlLabel}>
+                  WB {hostSelectedCam.info.settings.whiteBalanceKelvin}K
+                </Text>
+                <Slider
+                  style={{ flex: 1, height: 30 }}
+                  minimumValue={2800}
+                  maximumValue={7500}
+                  step={100}
+                  value={hostSelectedCam.info.settings.whiteBalanceKelvin}
+                  minimumTrackTintColor={DECK.amber}
+                  maximumTrackTintColor="#2e2e34"
+                  thumbTintColor={DECK.amber}
+                  onSlidingComplete={(val) =>
+                    hostRef.current?.sendCameraSettings(hostSelectedCam.deviceId, {
+                      autoWhiteBalance: false,
+                      whiteBalanceKelvin: Math.round(val),
+                    })
+                  }
+                />
+              </View>
+
+              <View style={styles.toggleRow}>
+                <View style={styles.toggleItem}>
+                  <Text style={styles.metaText}>AE</Text>
+                  <Switch
+                    value={hostSelectedCam.info.settings.autoExposure}
+                    onValueChange={(v) =>
+                      hostRef.current?.sendCameraSettings(hostSelectedCam.deviceId, {
+                        autoExposure: v,
+                      })
+                    }
+                    style={{ transform: [{ scale: 0.85 }] }}
+                  />
+                </View>
+                <Pressable
+                  style={[
+                    styles.flagKey,
+                    hostSelectedCam.info.settings.torch && styles.flagKeyActive,
+                  ]}
+                  onPress={() =>
+                    hostRef.current?.sendCameraSettings(hostSelectedCam.deviceId, {
+                      torch: !hostSelectedCam.info.settings.torch,
+                    })
+                  }
+                >
+                  <Zap
+                    size={13}
+                    color={hostSelectedCam.info.settings.torch ? '#000' : DECK.muted}
+                  />
+                  <Text
+                    style={[
+                      styles.flagKeyText,
+                      hostSelectedCam.info.settings.torch && { color: '#000' },
+                    ]}
+                  >
+                    补光
+                  </Text>
+                </Pressable>
+                <Pressable
+                  style={[
+                    styles.flagKey,
+                    hostSelectedCam.info.beauty?.enabled && styles.flagKeyActive,
+                  ]}
+                  onPress={() =>
+                    hostRef.current?.sendCameraBeauty(hostSelectedCam.deviceId, {
+                      enabled: !hostSelectedCam.info.beauty?.enabled,
+                    })
+                  }
+                >
+                  <Sparkles
+                    size={13}
+                    color={hostSelectedCam.info.beauty?.enabled ? '#000' : DECK.muted}
+                  />
+                  <Text
+                    style={[
+                      styles.flagKeyText,
+                      hostSelectedCam.info.beauty?.enabled && { color: '#000' },
+                    ]}
+                  >
+                    美颜
+                  </Text>
+                </Pressable>
+              </View>
+            </View>
+          )}
+        </ScrollView>
+      )}
+
+      {/* ==================== MODE B: DESKTOP HUB CLIENT ==================== */}
+      {directorMode === 'desktop' && clientStatus !== 'connected' && (
+        <ScrollView contentContainerStyle={styles.scrollBody}>
+          <View style={styles.panel}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <Wifi size={15} color={DECK.muted} />
+              <Text style={styles.sectionLabel}>接入电脑端导播中心</Text>
+            </View>
             <TextInput
               mode="outlined"
-              label="导播台 WebSocket 地址"
+              label="WebSocket 地址"
               value={wsUrl}
               onChangeText={setWsUrl}
               autoCapitalize="none"
@@ -305,7 +741,7 @@ export const MobileDirectorScreen: React.FC<MobileDirectorScreenProps> = ({
             />
             <TextInput
               mode="outlined"
-              label="配对 Token (可选)"
+              label="Token（可选）"
               value={token}
               onChangeText={setToken}
               autoCapitalize="none"
@@ -314,55 +750,67 @@ export const MobileDirectorScreen: React.FC<MobileDirectorScreenProps> = ({
             />
             <Button
               mode="contained"
-              loading={status === 'connecting'}
-              onPress={handleToggleConnect}
-              icon={() => <MonitorPlay size={16} color="#000" />}
+              buttonColor={DECK.amber}
+              textColor="#000"
+              loading={clientStatus === 'connecting'}
+              onPress={handleToggleDesktopConnect}
             >
-              {status === 'connecting' ? '正在连接…' : '连接并开启实时监看'}
+              {clientStatus === 'connecting' ? '正在连接…' : '连接桌面导播台'}
             </Button>
-          </Surface>
+          </View>
         </ScrollView>
-      ) : (
-        <ScrollView contentContainerStyle={[styles.body, { paddingBottom: Math.max(insets.bottom, 16) + 12 }]}>
-          {/* 1. LIVE MONITOR SWITCHER */}
-          <View style={styles.monitorBar}>
-            <SegmentedButtons
-              value={monitorView}
-              onValueChange={(v) => setMonitorView(v as 'pgm' | 'mv' | 'split')}
-              density="small"
-              buttons={[
-                { value: 'split', label: '双监看' },
-                { value: 'pgm', label: 'PGM 主画' },
-                { value: 'mv', label: '多机墙' },
-              ]}
-              style={{ flex: 1 }}
-            />
-            <Pressable
-              style={styles.disconnectChip}
-              onPress={handleToggleConnect}
-            >
-              <X size={14} color={COLORS.red} />
-              <Text style={{ color: COLORS.red, fontSize: 11, fontWeight: '700' }}>断开</Text>
+      )}
+
+      {directorMode === 'desktop' && clientStatus === 'connected' && (
+        <ScrollView
+          contentContainerStyle={[
+            styles.scrollBody,
+            { paddingBottom: Math.max(insets.bottom, 14) + 12 },
+          ]}
+          showsVerticalScrollIndicator={false}
+        >
+          <View style={styles.rowBetween}>
+            <View style={styles.modeSeg}>
+              {(['split', 'pgm', 'mv'] as const).map((m) => (
+                <Pressable
+                  key={m}
+                  style={[styles.modeSegItem, monitorView === m && styles.modeSegItemActive]}
+                  onPress={() => setMonitorView(m)}
+                >
+                  <Text
+                    style={[
+                      styles.modeSegText,
+                      monitorView === m && styles.modeSegTextActive,
+                    ]}
+                  >
+                    {m === 'split' ? '双画面' : m === 'pgm' ? 'PGM' : '画面墙'}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+            <Pressable style={styles.smallAction} onPress={handleToggleDesktopConnect}>
+              <X size={13} color={DECK.pgm} />
+              <Text style={[styles.smallActionText, { color: DECK.pgm }]}>断开</Text>
             </Pressable>
           </View>
 
           {(monitorView === 'pgm' || monitorView === 'split') && (
-            <View style={[styles.monitorBox, dirState?.isRecording && styles.monitorRecBorder]}>
+            <View style={[styles.monitorBox, dirState?.isRecording && styles.monitorRec]}>
               {pgmStreamUrl ? (
                 <RTCView streamURL={pgmStreamUrl} style={styles.monitorVideo} objectFit="contain" />
               ) : (
-                <View style={styles.monitorPlaceholder}>
-                  <Tv size={28} color={COLORS.textDim} />
-                  <Text style={styles.placeholderText}>等待桌面 PGM 视频流…</Text>
+                <View style={styles.monitorEmpty}>
+                  <Tv size={24} color={DECK.dim} />
+                  <Text style={styles.emptyText}>等待桌面 PGM 流</Text>
                 </View>
               )}
-              <View style={styles.monitorLabelTL}>
-                <Text style={styles.monitorTagText}>PGM 播出</Text>
+              <View style={[styles.tallyTag, { backgroundColor: DECK.pgm }]}>
+                <Text style={styles.tallyTagText}>PGM</Text>
               </View>
               {dirState?.isRecording && (
-                <View style={styles.monitorRecTR}>
-                  <View style={styles.recBlinkDot} />
-                  <Text style={styles.monitorTagText}>REC {formatElapsed(elapsedMs)}</Text>
+                <View style={styles.recBadge}>
+                  <View style={styles.recDot} />
+                  <Text style={styles.tallyTagText}>REC {formatElapsed(desktopElapsedMs)}</Text>
                 </View>
               )}
             </View>
@@ -373,24 +821,23 @@ export const MobileDirectorScreen: React.FC<MobileDirectorScreenProps> = ({
               {mvStreamUrl ? (
                 <RTCView streamURL={mvStreamUrl} style={styles.monitorVideo} objectFit="contain" />
               ) : (
-                <View style={styles.monitorPlaceholder}>
-                  <Grid2X2 size={28} color={COLORS.textDim} />
-                  <Text style={styles.placeholderText}>等待多机位画面墙…</Text>
+                <View style={styles.monitorEmpty}>
+                  <Grid2X2 size={24} color={DECK.dim} />
+                  <Text style={styles.emptyText}>等待多机位墙</Text>
                 </View>
               )}
-              {/* Invisible clickable tile overlay mapped to exact multiview grid */}
               {dirState && dirState.multiview.slotIds.length > 0 && (
                 <View style={styles.mvTouchOverlay}>
                   {Array.from({ length: dirState.multiview.rows }).map((_, r) => (
-                    <View key={r} style={styles.mvRow}>
+                    <View key={r} style={styles.mvTouchRow}>
                       {Array.from({ length: dirState.multiview.cols }).map((__, c) => {
                         const idx = r * dirState.multiview.cols + c;
                         const slotId = dirState.multiview.slotIds[idx];
                         return (
                           <Pressable
                             key={c}
-                            style={styles.mvCell}
-                            onPress={() => slotId && handleMultiviewTap(slotId)}
+                            style={{ flex: 1 }}
+                            onPress={() => slotId && handleDesktopTileTap(slotId)}
                           />
                         );
                       })}
@@ -398,17 +845,16 @@ export const MobileDirectorScreen: React.FC<MobileDirectorScreenProps> = ({
                   ))}
                 </View>
               )}
-              <View style={[styles.monitorLabelTL, { backgroundColor: 'rgba(15,23,42,0.82)' }]}>
-                <Text style={styles.monitorTagText}>多机位墙 · 单击预监 / 双击直切</Text>
+              <View style={[styles.tallyTag, { backgroundColor: 'rgba(18,18,21,0.85)' }]}>
+                <Text style={styles.tallyTagText}>单击预监 · 双击直切</Text>
               </View>
             </View>
           )}
 
-          {/* 2. ATEM-STYLE SOURCE BUS */}
-          <Surface style={styles.card} elevation={1}>
-            <Text style={styles.cardTitle}>信号源总线 ({sources.length})</Text>
-            <View style={styles.sourceGrid}>
-              {sources.map((src, idx) => {
+          <View style={styles.panel}>
+            <Text style={styles.sectionLabel}>输入源 ({desktopSources.length})</Text>
+            <View style={styles.srcWrap}>
+              {desktopSources.map((src, idx) => {
                 const isPgm = src.id === dirState?.programId;
                 const isPvw = src.id === dirState?.previewId && !isPgm;
                 return (
@@ -419,205 +865,129 @@ export const MobileDirectorScreen: React.FC<MobileDirectorScreenProps> = ({
                       isPgm && styles.srcKeyPgm,
                       isPvw && styles.srcKeyPvw,
                     ]}
-                    onPress={() => handleMultiviewTap(src.id)}
+                    onPress={() => handleDesktopTileTap(src.id)}
                   >
-                    <View style={styles.srcKeyTop}>
-                      <Text style={styles.srcIndex}>{idx + 1}</Text>
-                      {sourceKindIcon(
-                        src.kind,
-                        isPgm ? '#fecaca' : isPvw ? '#bbf7d0' : COLORS.textMuted
+                    <View style={styles.rowBetween}>
+                      <Text style={styles.mvIdx}>{idx + 1}</Text>
+                      {src.kind === 'screen' ? (
+                        <Monitor size={12} color={DECK.muted} />
+                      ) : (
+                        <Smartphone size={12} color={DECK.muted} />
                       )}
-                      {src.hasLiveVideo && <View style={styles.liveDot} />}
                     </View>
-                    <Text style={styles.srcName} numberOfLines={1}>
+                    <Text style={styles.mvName} numberOfLines={1}>
                       {src.name}
                     </Text>
                     <Text
                       style={[
-                        styles.srcTally,
-                        isPgm && { color: '#fecaca' },
-                        isPvw && { color: '#bbf7d0' },
+                        styles.metaDim,
+                        isPgm && { color: '#fca5a5' },
+                        isPvw && { color: '#86efac' },
                       ]}
                     >
-                      {isPgm ? 'PGM' : isPvw ? 'PVW' : src.isLocalRecording ? 'ISO REC' : 'STBY'}
+                      {isPgm ? 'PGM' : isPvw ? 'PVW' : src.isLocalRecording ? 'REC' : 'STBY'}
                     </Text>
                   </Pressable>
                 );
               })}
             </View>
-          </Surface>
+          </View>
 
-          {/* 3. BIG TACTILE SWITCHER & RECORD TRANSPORT */}
-          <Surface style={styles.card} elevation={2}>
-            <View style={styles.transportGrid}>
-              <Pressable
-                style={[styles.bigBtn, { backgroundColor: COLORS.redDark }]}
-                onPress={() => sendCommand('cut')}
-              >
-                <Scissors size={20} color="#fff" />
-                <Text style={styles.bigBtnText}>CUT 硬切</Text>
-              </Pressable>
-
-              <Pressable
-                style={[styles.bigBtn, { backgroundColor: '#b45309' }]}
-                onPress={() => sendCommand('auto')}
-              >
-                <Wand2 size={20} color="#fff" />
-                <Text style={styles.bigBtnText}>AUTO 淡入</Text>
-              </Pressable>
-
-              <Pressable
-                style={[
-                  styles.bigBtn,
-                  { backgroundColor: dirState?.isRecording ? COLORS.red : '#7f1d1d', borderWidth: 1.5, borderColor: COLORS.red },
-                ]}
-                onPress={() =>
-                  sendCommand(dirState?.isRecording ? 'record-stop' : 'record-start')
-                }
-              >
-                {dirState?.isRecording ? (
-                  <Square size={18} color="#fff" fill="#fff" />
-                ) : (
-                  <Circle size={18} color="#fff" fill="#fff" />
-                )}
-                <Text style={styles.bigBtnText}>
-                  {dirState?.isRecording ? `停止 ${formatElapsed(elapsedMs)}` : '开始录制'}
-                </Text>
-              </Pressable>
-            </View>
-
-            <View style={styles.actionRow}>
-              <Button
-                mode="outlined"
-                compact
-                icon={() => <Camera size={14} color={COLORS.cyan} />}
-                onPress={() => sendCommand('capture-photo', { deviceId: selectedId || undefined })}
-                style={{ flex: 1 }}
-              >
-                抓拍当前画面
-              </Button>
-              <Button
-                mode="outlined"
-                compact
-                icon={() => <RefreshCw size={14} color={COLORS.amber} />}
-                onPress={() => sendCommand('sync-profile')}
-                style={{ flex: 1 }}
-              >
-                一键统一机位
-              </Button>
-            </View>
-          </Surface>
-
-          {/* 4. RECORDING MODE & COMPOSITE PRESETS */}
-          <Surface style={styles.card} elevation={1}>
-            <Text style={styles.cardTitle}>录制模式</Text>
-            <SegmentedButtons
-              value={dirState?.recordingMode ?? 'switch-pgm'}
-              onValueChange={(v) => sendCommand('set-mode', { mode: v as RecordingMode })}
-              density="small"
-              buttons={[
-                { value: 'switch-pgm', label: 'PGM切镜', disabled: Boolean(dirState?.isRecording) },
-                { value: 'multi-iso', label: '多机ISO', disabled: Boolean(dirState?.isRecording) },
-                { value: 'multiview-composite', label: '多屏合成', disabled: Boolean(dirState?.isRecording) },
+          <View style={styles.transportRow}>
+            <Pressable
+              style={[styles.transportBtn, styles.btnCut]}
+              onPress={() => sendCommand('cut')}
+            >
+              <Text style={styles.transportMain}>CUT</Text>
+              <Text style={styles.transportSub}>硬切</Text>
+            </Pressable>
+            <Pressable
+              style={[styles.transportBtn, styles.btnAuto]}
+              onPress={() => sendCommand('auto')}
+            >
+              <Text style={styles.transportMain}>AUTO</Text>
+              <Text style={styles.transportSub}>叠化</Text>
+            </Pressable>
+            <Pressable
+              style={[
+                styles.transportBtn,
+                dirState?.isRecording ? styles.btnStop : styles.btnRec,
               ]}
-            />
-            {dirState?.recordingMode === 'multiview-composite' && (
-              <View style={styles.chipWrap}>
-                {COMPOSITE_PRESETS.map((p) => (
-                  <Chip
-                    key={p.id}
-                    selected={dirState.compositePreset === p.id}
-                    onPress={() => sendCommand('set-composite', { compositePreset: p.id })}
-                    style={styles.chip}
+              onPress={() =>
+                sendCommand(dirState?.isRecording ? 'record-stop' : 'record-start')
+              }
+            >
+              {dirState?.isRecording ? (
+                <Square size={15} color="#fff" fill="#fff" />
+              ) : (
+                <Circle size={15} color="#fff" fill="#fff" />
+              )}
+              <Text style={styles.transportSub}>
+                {dirState?.isRecording ? '停止' : '录制'}
+              </Text>
+            </Pressable>
+          </View>
+
+          <View style={styles.panel}>
+            <Text style={styles.sectionLabel}>合成布局</Text>
+            <View style={styles.chipRow}>
+              {COMPOSITE_PRESETS.map((p) => (
+                <Pressable
+                  key={p.id}
+                  style={[
+                    styles.flagKey,
+                    dirState?.compositePreset === p.id && styles.flagKeyActive,
+                  ]}
+                  onPress={() => sendCommand('set-composite', { compositePreset: p.id })}
+                >
+                  <Text
+                    style={[
+                      styles.flagKeyText,
+                      dirState?.compositePreset === p.id && { color: '#000' },
+                    ]}
                   >
                     {p.label}
-                  </Chip>
-                ))}
-              </View>
-            )}
-          </Surface>
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+          </View>
 
-          {/* 5. REMOTE CAMERA CONTROL (FOR SELECTED PHONE SOURCE) */}
-          {selectedCamera && (
-            <Surface style={styles.card} elevation={1}>
-              <View style={styles.cardTitleRow}>
-                <Video size={15} color={COLORS.amber} />
-                <Text style={styles.cardTitle}>远程调参 · {selectedCamera.name}</Text>
+          {desktopSelectedCam && (
+            <View style={styles.panel}>
+              <View style={styles.rowBetween}>
+                <Text style={styles.sectionLabel}>遥控 · {desktopSelectedCam.name}</Text>
+                <Pressable
+                  style={styles.smallAction}
+                  onPress={() =>
+                    sendCommand('capture-photo', { deviceId: desktopSelectedCam.id })
+                  }
+                >
+                  <Camera size={13} color={DECK.text} />
+                  <Text style={styles.smallActionText}>抓拍</Text>
+                </Pressable>
               </View>
-
-              <View style={styles.switchRow}>
-                <Text style={styles.rowLabel}>自动曝光 (AE)</Text>
-                <Switch
-                  value={selectedCamera.settings.autoExposure}
-                  onValueChange={(v) => sendCameraPatch(selectedCamera.id, { autoExposure: v })}
-                />
-              </View>
-
-              <View style={{ gap: 2 }}>
-                <Text style={styles.rowLabel}>ISO：{selectedCamera.settings.iso}</Text>
+              <View style={styles.controlLine}>
+                <Text style={styles.ctrlLabel}>ISO {desktopSelectedCam.settings.iso}</Text>
                 <Slider
+                  style={{ flex: 1, height: 30 }}
                   minimumValue={50}
                   maximumValue={3200}
                   step={50}
-                  value={selectedCamera.settings.iso}
-                  minimumTrackTintColor={COLORS.amber}
-                  maximumTrackTintColor="#334155"
-                  thumbTintColor={COLORS.amber}
-                  onSlidingComplete={(v) =>
-                    sendCameraPatch(selectedCamera.id, { autoExposure: false, iso: Math.round(v) })
-                  }
-                />
-              </View>
-
-              <View style={{ gap: 2 }}>
-                <Text style={styles.rowLabel}>色温：{selectedCamera.settings.whiteBalanceKelvin}K</Text>
-                <Slider
-                  minimumValue={2800}
-                  maximumValue={7500}
-                  step={100}
-                  value={selectedCamera.settings.whiteBalanceKelvin}
-                  minimumTrackTintColor={COLORS.amber}
-                  maximumTrackTintColor="#334155"
-                  thumbTintColor={COLORS.amber}
-                  onSlidingComplete={(v) =>
-                    sendCameraPatch(selectedCamera.id, {
-                      autoWhiteBalance: false,
-                      whiteBalanceKelvin: Math.round(v),
+                  value={desktopSelectedCam.settings.iso}
+                  minimumTrackTintColor={DECK.amber}
+                  maximumTrackTintColor="#2e2e34"
+                  thumbTintColor={DECK.amber}
+                  onSlidingComplete={(val) =>
+                    clientRef.current?.send({
+                      type: 'camera:set-settings',
+                      deviceId: desktopSelectedCam.id,
+                      patch: { autoExposure: false, iso: Math.round(val) },
                     })
                   }
                 />
               </View>
-
-              <View style={styles.chipWrap}>
-                <Chip
-                  selected={selectedCamera.settings.torch}
-                  icon={() => <Zap size={13} color={COLORS.amber} />}
-                  onPress={() =>
-                    sendCameraPatch(selectedCamera.id, { torch: !selectedCamera.settings.torch })
-                  }
-                  style={styles.chip}
-                >
-                  补光灯
-                </Chip>
-                <Chip
-                  selected={selectedCamera.beauty.enabled}
-                  icon={() => <Sparkles size={13} color={COLORS.cyan} />}
-                  onPress={() =>
-                    sendBeautyPatch(selectedCamera.id, { enabled: !selectedCamera.beauty.enabled })
-                  }
-                  style={styles.chip}
-                >
-                  美颜
-                </Chip>
-                <Chip
-                  icon={() => <Check size={13} color={COLORS.green} />}
-                  onPress={() => sendCameraPatch(selectedCamera.id, { autoWhiteBalance: true })}
-                  style={styles.chip}
-                >
-                  AWB
-                </Chip>
-              </View>
-            </Surface>
+            </View>
           )}
         </ScrollView>
       )}
@@ -626,117 +996,243 @@ export const MobileDirectorScreen: React.FC<MobileDirectorScreenProps> = ({
 };
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: COLORS.bg },
+  root: { flex: 1, backgroundColor: DECK.bg },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 10,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    backgroundColor: COLORS.surface,
-    borderBottomWidth: 1,
-    borderBottomColor: COLORS.border,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: DECK.line,
   },
-  headerTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 7 },
-  statusDot: { width: 8, height: 8, borderRadius: 4 },
-  title: { color: COLORS.text, fontSize: 15, fontWeight: '800' },
-  subtitle: { color: COLORS.textMuted, fontSize: 11, marginTop: 2 },
-  body: { padding: 12, gap: 12 },
-  card: {
-    backgroundColor: COLORS.surface,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: COLORS.border,
+  backBtn: { flexDirection: 'row', alignItems: 'center', gap: 2, paddingVertical: 4, paddingRight: 8 },
+  backText: { color: DECK.text, fontSize: 13, fontWeight: '600' },
+  modeSeg: {
+    flexDirection: 'row',
+    backgroundColor: DECK.panel,
+    borderRadius: 8,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: DECK.lineStrong,
+    padding: 2,
+  },
+  modeSegItem: { paddingHorizontal: 12, paddingVertical: 5, borderRadius: 6 },
+  modeSegItemActive: { backgroundColor: DECK.keyHi },
+  modeSegText: { color: DECK.muted, fontSize: 12, fontWeight: '600' },
+  modeSegTextActive: { color: DECK.text, fontWeight: '700' },
+  statusChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: DECK.panel,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: DECK.line,
+  },
+  statusDot: { width: 7, height: 7, borderRadius: 3.5 },
+  statusChipText: { color: DECK.text, fontSize: 11, fontWeight: '700', fontVariant: ['tabular-nums'] },
+
+  scrollBody: { padding: 12, gap: 10 },
+  panel: {
+    backgroundColor: DECK.panel,
+    borderRadius: 10,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: DECK.line,
     padding: 12,
     gap: 10,
   },
-  cardTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 7 },
-  cardTitle: { color: COLORS.textMuted, fontSize: 12, fontWeight: '800', letterSpacing: 0.3 },
-  hint: { color: COLORS.textMuted, fontSize: 12, lineHeight: 19 },
-  monitorBar: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  disconnectChip: {
+  rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  actionRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  iconKey: {
+    width: 32,
+    height: 32,
+    borderRadius: 7,
+    backgroundColor: DECK.key,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: DECK.lineStrong,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  iconKeyActive: { backgroundColor: DECK.amber, borderColor: DECK.amber },
+  iconKeyOn: { backgroundColor: DECK.pvw, borderColor: DECK.pvw },
+  monoAddr: { color: DECK.text, fontSize: 12.5, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  metaText: { color: DECK.muted, fontSize: 11.5, lineHeight: 16 },
+  metaDim: { color: DECK.dim, fontSize: 10.5, fontWeight: '600' },
+  sectionLabel: { color: DECK.muted, fontSize: 11.5, fontWeight: '700', letterSpacing: 0.4 },
+
+  qrBlock: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 3,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: 'rgba(239,68,68,0.45)',
-    backgroundColor: 'rgba(127,29,29,0.25)',
+    gap: 12,
+    paddingTop: 10,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: DECK.line,
   },
+  qrMeta: { flex: 1, gap: 6 },
+  qrTitle: { color: DECK.text, fontSize: 13.5, fontWeight: '700' },
+
   monitorBox: {
     width: '100%',
     aspectRatio: 16 / 9,
-    backgroundColor: '#05070a',
-    borderRadius: 12,
+    borderRadius: 10,
+    backgroundColor: '#000',
     overflow: 'hidden',
-    borderWidth: 1.5,
-    borderColor: COLORS.border,
+    borderWidth: 1,
+    borderColor: DECK.lineStrong,
   },
-  monitorRecBorder: { borderColor: COLORS.red },
+  monitorRec: { borderColor: DECK.pgm, borderWidth: 2 },
   monitorVideo: { width: '100%', height: '100%' },
-  monitorPlaceholder: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 8 },
-  placeholderText: { color: COLORS.textDim, fontSize: 12, fontWeight: '600' },
-  monitorLabelTL: {
+  monitorEmpty: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 6 },
+  emptyText: { color: DECK.dim, fontSize: 12 },
+  tallyTag: {
     position: 'absolute',
     left: 8,
     top: 8,
-    backgroundColor: 'rgba(220,38,38,0.9)',
     paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: 5,
+    paddingVertical: 2.5,
+    borderRadius: 4,
   },
-  monitorRecTR: {
+  tallyTagText: { color: '#fff', fontSize: 10.5, fontWeight: '800', fontVariant: ['tabular-nums'] },
+  recBadge: {
     position: 'absolute',
     right: 8,
     top: 8,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    backgroundColor: 'rgba(185,28,28,0.92)',
+    backgroundColor: 'rgba(185,28,28,0.9)',
     paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 5,
+    paddingVertical: 2.5,
+    borderRadius: 4,
   },
-  recBlinkDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: '#fff' },
-  monitorTagText: { color: '#fff', fontSize: 10, fontWeight: '800', fontVariant: ['tabular-nums'] },
-  mvTouchOverlay: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 },
-  mvRow: { flex: 1, flexDirection: 'row' },
-  mvCell: { flex: 1 },
+  recDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#fff' },
 
-  sourceGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  srcKey: {
-    width: '48%',
-    backgroundColor: COLORS.surfaceHigh,
-    borderRadius: 10,
+  emptySlot: {
+    paddingVertical: 18,
+    alignItems: 'center',
+    borderRadius: 8,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: DECK.line,
+    backgroundColor: DECK.key,
+  },
+  mvGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  mvTile: {
+    aspectRatio: 16 / 9,
+    borderRadius: 7,
+    backgroundColor: '#000',
+    overflow: 'hidden',
     borderWidth: 1.5,
-    borderColor: 'rgba(255,255,255,0.1)',
-    padding: 9,
-    gap: 4,
+    borderColor: DECK.lineStrong,
   },
-  srcKeyPgm: { borderColor: COLORS.red, backgroundColor: 'rgba(127,29,29,0.42)' },
-  srcKeyPvw: { borderColor: COLORS.green, backgroundColor: 'rgba(20,83,45,0.42)' },
-  srcKeyTop: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  srcIndex: { color: COLORS.text, fontSize: 11, fontWeight: '900', minWidth: 14 },
-  liveDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: COLORS.cyan, marginLeft: 'auto' },
-  srcName: { color: COLORS.text, fontSize: 12, fontWeight: '700' },
-  srcTally: { color: COLORS.textMuted, fontSize: 10, fontWeight: '800' },
+  mvVideo: { width: '100%', height: '100%' },
+  mvEmpty: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: DECK.key },
+  mvLabelBar: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: 'rgba(0,0,0,0.72)',
+    paddingHorizontal: 6,
+    paddingVertical: 3,
+  },
+  mvIdx: { color: DECK.muted, fontSize: 10, fontWeight: '800', fontVariant: ['tabular-nums'] },
+  mvName: { color: DECK.text, fontSize: 10.5, fontWeight: '600', flex: 1 },
+  mvTallyPill: { paddingHorizontal: 4, paddingVertical: 1, borderRadius: 3 },
+  mvTallyText: { color: '#fff', fontSize: 8.5, fontWeight: '800' },
+  isoDot: {
+    position: 'absolute',
+    right: 6,
+    top: 6,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: DECK.pgm,
+  },
+  mvTouchOverlay: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 },
+  mvTouchRow: { flex: 1, flexDirection: 'row' },
 
-  transportGrid: { flexDirection: 'row', gap: 8 },
-  bigBtn: {
+  srcWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  srcKey: {
+    width: '31.2%',
+    backgroundColor: DECK.key,
+    borderRadius: 7,
+    borderWidth: 1,
+    borderColor: DECK.line,
+    padding: 8,
+    gap: 3,
+  },
+  srcKeyPgm: { backgroundColor: DECK.pgmBg, borderColor: DECK.pgm },
+  srcKeyPvw: { backgroundColor: DECK.pvwBg, borderColor: DECK.pvw },
+
+  transportRow: { flexDirection: 'row', gap: 8 },
+  transportBtn: {
     flex: 1,
-    paddingVertical: 14,
-    borderRadius: 12,
+    height: 54,
+    borderRadius: 9,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 4,
+    gap: 2,
+    borderWidth: StyleSheet.hairlineWidth,
   },
-  bigBtnText: { color: '#fff', fontSize: 11, fontWeight: '900', fontVariant: ['tabular-nums'] },
-  actionRow: { flexDirection: 'row', gap: 8 },
-  chipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  chip: { backgroundColor: COLORS.surfaceHigh },
-  switchRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  rowLabel: { color: COLORS.text, fontSize: 12, fontWeight: '600' },
+  btnCut: { backgroundColor: DECK.keyHi, borderColor: DECK.lineStrong },
+  btnAuto: { backgroundColor: DECK.amberBg, borderColor: DECK.amber },
+  btnRec: { backgroundColor: DECK.pgmBg, borderColor: DECK.pgm },
+  btnStop: { backgroundColor: DECK.pgm, borderColor: DECK.pgm },
+  transportMain: { color: DECK.text, fontSize: 14, fontWeight: '800', letterSpacing: 1 },
+  transportSub: { color: DECK.text, fontSize: 10.5, fontWeight: '600', opacity: 0.9 },
+
+  shareBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: DECK.amber,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 6,
+  },
+  shareBtnText: { color: '#000', fontSize: 11.5, fontWeight: '700' },
+  edlPreview: {
+    color: DECK.muted,
+    fontSize: 10.5,
+    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+    backgroundColor: DECK.key,
+    padding: 8,
+    borderRadius: 6,
+  },
+
+  controlLine: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  ctrlLabel: { color: DECK.text, fontSize: 11.5, fontWeight: '700', width: 70, fontVariant: ['tabular-nums'] },
+  toggleRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  toggleItem: { flexDirection: 'row', alignItems: 'center', gap: 4, marginRight: 6 },
+  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 7 },
+  flagKey: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: DECK.key,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: DECK.lineStrong,
+    borderRadius: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  flagKeyActive: { backgroundColor: DECK.amber, borderColor: DECK.amber },
+  flagKeyText: { color: DECK.muted, fontSize: 11.5, fontWeight: '700' },
+  smallAction: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: DECK.key,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: DECK.lineStrong,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 6,
+  },
+  smallActionText: { color: DECK.text, fontSize: 11.5, fontWeight: '600' },
 });

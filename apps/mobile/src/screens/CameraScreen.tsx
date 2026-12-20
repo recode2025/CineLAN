@@ -879,6 +879,11 @@ export const CameraScreen: React.FC<{ onSwitchToDirector: () => void }> = ({
     </>
   );
 
+  const formatBadgeLabel =
+    captureMode === 'photo'
+      ? '4:3'
+      : `${settings.resolution.width >= 3840 ? '4K' : settings.resolution.width >= 1920 ? 'HD' : '720'} ${settings.fps}`;
+
   const renderProStripInner = (includeFormatChip: boolean) => (
     <View style={styles.proStripWrap}>
       <ScrollView
@@ -1121,14 +1126,8 @@ export const CameraScreen: React.FC<{ onSwitchToDirector: () => void }> = ({
               style={styles.topChip}
               onPress={() => setShowProBar((v) => !v)}
             >
-              <OrientationRotator orientation={orientation} style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                <Text style={styles.topChipText}>
-                  {isLandscape
-                    ? '参数'
-                    : captureMode === 'photo'
-                      ? '4:3 · 高清'
-                      : `${settings.resolution.width >= 3840 ? '4K' : settings.resolution.width >= 1920 ? 'HD' : '720'} ${settings.fps}`}
-                </Text>
+              <OrientationRotator orientation={orientation} style={styles.topChipInner}>
+                <Text style={styles.topChipText}>{formatBadgeLabel}</Text>
                 {showProBar ? (
                   <ChevronUp size={13} color={COLORS.amber} />
                 ) : (
@@ -1222,7 +1221,7 @@ export const CameraScreen: React.FC<{ onSwitchToDirector: () => void }> = ({
           pointerEvents="box-none"
           style={[landscapeStripStyle, { opacity: hudFade }]}
         >
-          {renderProStripInner(true)}
+          {renderProStripInner(isRecording)}
         </Animated.View>
       )}
 
@@ -1946,23 +1945,24 @@ const styles = StyleSheet.create({
 
   topArea: { position: 'absolute', top: 0, left: 10, right: 10, gap: 8, zIndex: 20 },
   topBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 },
-  topChip: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: COLORS.surfaceGlass, paddingHorizontal: 10, paddingVertical: 7, borderRadius: 999, borderWidth: 1, borderColor: COLORS.border },
-  topChipText: { color: COLORS.text, fontSize: 12, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  topChip: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: 'rgba(12,12,14,0.76)', paddingHorizontal: 10, paddingVertical: 7, borderRadius: 999, borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.16)' },
+  topChipInner: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  topChipText: { color: COLORS.text, fontSize: 11.5, fontWeight: '700', fontVariant: ['tabular-nums'] },
   recPill: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: 'rgba(185,28,28,0.92)', paddingHorizontal: 11, paddingVertical: 6, borderRadius: 999 },
   recPillInner: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   recInlinePill: { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: 'rgba(185,28,28,0.92)', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999, marginRight: 4 },
-  formatInlineChip: { backgroundColor: 'rgba(255,255,255,0.12)', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999, marginRight: 4 },
-  formatInlineText: { color: COLORS.amber, fontSize: 10.5, fontWeight: '800', fontVariant: ['tabular-nums'] },
+  formatInlineChip: { backgroundColor: 'rgba(255,255,255,0.1)', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999, marginRight: 4 },
+  formatInlineText: { color: COLORS.text, fontSize: 10.5, fontWeight: '700', fontVariant: ['tabular-nums'] },
   recDotLive: { width: 8, height: 8, borderRadius: 4, backgroundColor: '#fff' },
   recPillText: { color: '#fff', fontSize: 12, fontWeight: '800', fontVariant: ['tabular-nums'] },
   topCenter: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   badgePill: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999 },
   badgePillText: { color: '#fff', fontSize: 10, fontWeight: '800' },
   topIcons: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  iconCircle: { width: 33, height: 33, borderRadius: 17, backgroundColor: COLORS.surfaceGlass, borderWidth: 1, borderColor: COLORS.border, alignItems: 'center', justifyContent: 'center' },
+  iconCircle: { width: 33, height: 33, borderRadius: 17, backgroundColor: 'rgba(12,12,14,0.76)', borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.16)', alignItems: 'center', justifyContent: 'center' },
   iconCircleAmber: { backgroundColor: COLORS.amber, borderColor: COLORS.amber },
-  iconCircleCyan: { borderColor: COLORS.cyan },
-  directorIconBtn: { width: 33, height: 33, borderRadius: 17, backgroundColor: 'rgba(79,70,229,0.9)', alignItems: 'center', justifyContent: 'center' },
+  iconCircleCyan: { borderColor: 'rgba(255,255,255,0.45)', backgroundColor: 'rgba(38,38,42,0.9)' },
+  directorIconBtn: { width: 33, height: 33, borderRadius: 17, backgroundColor: 'rgba(24,24,27,0.92)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.28)', alignItems: 'center', justifyContent: 'center' },
 
   proStripWrap: { backgroundColor: COLORS.surfaceGlass, borderRadius: 12, borderWidth: 1, borderColor: COLORS.border, overflow: 'hidden' },
   proStrip: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 6, paddingVertical: 5, gap: 4 },
