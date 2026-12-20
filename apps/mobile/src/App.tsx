@@ -1,30 +1,30 @@
 import React, { useState } from 'react';
-import { SafeAreaView, StatusBar, StyleSheet } from 'react-native';
+import { StatusBar, StyleSheet, View } from 'react-native';
 import { CameraScreen } from './screens/CameraScreen';
 import { MobileDirectorScreen } from './screens/MobileDirectorScreen';
 
 /**
  * CineLAN Unified Mobile App (iOS & Android):
- * Single binary supporting instant switching between Camera Node and Portable Director Console.
+ * Full-bleed Blackmagic-style Pro Camera + Portable Wireless Director Console in one binary.
  */
 export default function App() {
   const [role, setRole] = useState<'camera' | 'director'>('camera');
 
   return (
-    <SafeAreaView style={styles.root}>
+    <View style={styles.root}>
       <StatusBar barStyle="light-content" />
       {role === 'camera' ? (
         <CameraScreen onSwitchToDirector={() => setRole('director')} />
       ) : (
         <MobileDirectorScreen onSwitchToCamera={() => setRole('camera')} />
       )}
-    </SafeAreaView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: '#07090d',
+    backgroundColor: '#000000',
   },
 });

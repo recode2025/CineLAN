@@ -41,6 +41,8 @@
 	<string>CineLAN 需要访问麦克风以采集现场同步音频并支持导播监听。</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>CineLAN 需要将拍摄的原片与美白瘦身修图保存到相册。</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>CineLAN 需要访问相册以保存和管理拍摄的视频与照片素材。</string>
 	<key>RCTNewArchEnabled</key>
 	<true/>
 	<key>UIApplicationSceneManifest</key>

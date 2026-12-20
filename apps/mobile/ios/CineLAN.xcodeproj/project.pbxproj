@@ -12,6 +12,7 @@
 		0B56A24277C2B7923FD7225B /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 2C34887C37CB5CB972D0ACC8 /* PrivacyInfo.xcprivacy */; };
 		0DADBE2E373051AA46286532 /* CoreMedia.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = EAC0A13347F637FDB0982AE3 /* CoreMedia.framework */; };
 		1517FC0FC67A49BB355BB83F /* CineCameraController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C575C50C93D5292AE63ABB87 /* CineCameraController.swift */; };
+		2A1E9B4C7D6F5E8A12345678 /* CineCameraPreviewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A1E9B4C7D6F5E8A87654321 /* CineCameraPreviewView.swift */; };
 		314BD372B226243105D03697 /* SkinBeautyMetalFilter.metal in Sources */ = {isa = PBXBuildFile; fileRef = 64CFF785E7320E70A5548556 /* SkinBeautyMetalFilter.metal */; };
 		3B9BACB1726BEC8095815767 /* CineCameraModule.m in Sources */ = {isa = PBXBuildFile; fileRef = F19983C71CC5F9C215FE8D78 /* CineCameraModule.m */; };
 		3FEFDC2D1C058A6CCBF18C96 /* CoreVideo.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 28E6DA80B711066C75C97950 /* CoreVideo.framework */; };
@@ -42,6 +43,7 @@
 		B6AF57186BD2AECEA38C2DA3 /* CineCameraModule.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CineCameraModule.swift; sourceTree = "<group>"; };
 		C0C4C7E4D0994B8E9758B641 /* AVFoundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AVFoundation.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS.sdk/System/Library/Frameworks/AVFoundation.framework; sourceTree = DEVELOPER_DIR; };
 		C575C50C93D5292AE63ABB87 /* CineCameraController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CineCameraController.swift; sourceTree = "<group>"; };
+		2A1E9B4C7D6F5E8A87654321 /* CineCameraPreviewView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CineCameraPreviewView.swift; sourceTree = "<group>"; };
 		E935D2C344FF5B03C6AC710C /* Assets.xcassets */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		EAC0A13347F637FDB0982AE3 /* CoreMedia.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreMedia.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS.sdk/System/Library/Frameworks/CoreMedia.framework; sourceTree = DEVELOPER_DIR; };
 		F19983C71CC5F9C215FE8D78 /* CineCameraModule.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = CineCameraModule.m; sourceTree = "<group>"; };
@@ -105,6 +107,7 @@
 			isa = PBXGroup;
 			children = (
 				C575C50C93D5292AE63ABB87 /* CineCameraController.swift */,
+				2A1E9B4C7D6F5E8A87654321 /* CineCameraPreviewView.swift */,
 				B6AF57186BD2AECEA38C2DA3 /* CineCameraModule.swift */,
 				F19983C71CC5F9C215FE8D78 /* CineCameraModule.m */,
 				64CFF785E7320E70A5548556 /* SkinBeautyMetalFilter.metal */,
@@ -300,6 +303,7 @@
 			files = (
 				90157AFA3833EB91A88C308C /* AppDelegate.swift in Sources */,
 				1517FC0FC67A49BB355BB83F /* CineCameraController.swift in Sources */,
+				2A1E9B4C7D6F5E8A12345678 /* CineCameraPreviewView.swift in Sources */,
 				C41403395D7E942A7781DA58 /* CineCameraModule.swift in Sources */,
 				3B9BACB1726BEC8095815767 /* CineCameraModule.m in Sources */,
 				314BD372B226243105D03697 /* SkinBeautyMetalFilter.metal in Sources */,

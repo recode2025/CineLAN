@@ -6,9 +6,10 @@ import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.uimanager.ViewManager
 
 class CineCameraPackage : ReactPackage {
+    @Deprecated("Migrate to BaseReactPackage")
     override fun createNativeModules(reactContext: ReactApplicationContext): List<NativeModule> =
         listOf(CineCameraModule(reactContext))
 
     override fun createViewManagers(reactContext: ReactApplicationContext): List<ViewManager<*, *>> =
-        emptyList()
+        listOf(CineCameraPreviewManager())
 }

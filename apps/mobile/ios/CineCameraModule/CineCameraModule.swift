@@ -2,15 +2,93 @@ import Foundation
 import React
 
 @objc(CineCameraModule)
-public final class CineCameraModule: NSObject {
-  private let controller = CineCameraController()
-  private var beautyWhitening: Float = 0.0
-  private var beautySmoothing: Float = 0.0
-  private var beautyWarmth: Float = 0.0
+public final class CineCameraModule: RCTEventEmitter {
+  private let controller = CineCameraController.shared
+  private var hasListeners = false
+
+  public override init() {
+    super.init()
+    controller.onQrCodeScanned = { [weak self] value in
+      guard let self = self, self.hasListeners else { return }
+      self.sendEvent(withName: "CineCameraQrScanned", body: ["value": value])
+    }
+    controller.onRecordingFinished = { [weak self] info in
+      guard let self = self, self.hasListeners else { return }
+      self.sendEvent(withName: "CineCameraRecordingFinished", body: info)
+    }
+  }
 
   @objc
-  public static func requiresMainQueueSetup() -> Bool {
+  public override static func requiresMainQueueSetup() -> Bool {
     return true
+  }
+
+  public override func supportedEvents() -> [String]! {
+    return ["CineCameraQrScanned", "CineCameraRecordingFinished"]
+  }
+
+  public override func startObserving() {
+    hasListeners = true
+  }
+
+  public override func stopObserving() {
+    hasListeners = false
+  }
+
+  @objc
+  public func requestPermissions(
+    _ resolve: @escaping RCTPromiseResolveBlock,
+    rejecter reject: @escaping RCTPromiseRejectBlock
+  ) {
+    controller.requestPermissions { result in
+      resolve(result)
+    }
+  }
+
+  @objc
+  public func startSession(
+    _ options: NSDictionary,
+    resolver resolve: @escaping RCTPromiseResolveBlock,
+    rejecter reject: @escaping RCTPromiseRejectBlock
+  ) {
+    let lens = (options["lens"] as? String) ?? "wide"
+    let width = (options["width"] as? NSNumber)?.intValue ?? 1920
+    let height = (options["height"] as? NSNumber)?.intValue ?? 1080
+    let fps = (options["fps"] as? NSNumber)?.intValue ?? 30
+    let colorProfile = (options["colorProfile"] as? String) ?? "rec709"
+
+    controller.startSession(
+      lens: lens,
+      width: width,
+      height: height,
+      fps: fps,
+      colorProfile: colorProfile
+    ) { ok, errMsg in
+      resolve([
+        "ok": ok,
+        "error": (errMsg as Any?) ?? NSNull(),
+      ])
+    }
+  }
+
+  @objc
+  public func pauseSessionForWebRtc(
+    _ resolve: @escaping RCTPromiseResolveBlock,
+    rejecter reject: @escaping RCTPromiseRejectBlock
+  ) {
+    controller.pauseSessionForWebRtc {
+      resolve(true)
+    }
+  }
+
+  @objc
+  public func resumeSessionAfterWebRtc(
+    _ resolve: @escaping RCTPromiseResolveBlock,
+    rejecter reject: @escaping RCTPromiseRejectBlock
+  ) {
+    controller.resumeSessionAfterWebRtc { ok in
+      resolve(ok)
+    }
   }
 
   @objc
@@ -24,7 +102,7 @@ public final class CineCameraModule: NSObject {
       "lenses": caps.lenses,
       "isoRange": [caps.minISO, caps.maxISO],
       "shutterRange": [24, 8000],
-      "zoomRange": [0.5, 10.0],
+      "zoomRange": [caps.minZoom, caps.maxZoom],
       "fpsOptions": caps.fpsOptions,
       "resolutions": [
         ["width": 1280, "height": 720, "label": "720p HD"],
@@ -47,27 +125,46 @@ public final class CineCameraModule: NSObject {
     resolver resolve: @escaping RCTPromiseResolveBlock,
     rejecter reject: @escaping RCTPromiseRejectBlock
   ) {
-    do {
-      if let autoExp = settings["autoExposure"] as? Bool, !autoExp {
-        let iso = (settings["iso"] as? NSNumber)?.floatValue ?? 200
-        let shutter = (settings["shutterDenominator"] as? NSNumber)?.doubleValue ?? 60
-        try controller.applyManualExposure(iso: iso, shutterDenominator: shutter)
+    controller.applySettings(settings) { ok, errMsg in
+      if ok {
+        resolve(true)
+      } else {
+        reject("CAMERA_SETTINGS_ERR", errMsg ?? "Failed to apply camera settings", nil)
       }
-      if let autoFocus = settings["autoFocus"] as? Bool, !autoFocus,
-         let focusDist = (settings["focusDistance"] as? NSNumber)?.floatValue {
-        try controller.applyManualFocus(lensPosition: focusDist)
-      }
-      if let autoWb = settings["autoWhiteBalance"] as? Bool, !autoWb,
-         let kelvin = (settings["whiteBalanceKelvin"] as? NSNumber)?.floatValue {
-        try controller.applyWhiteBalance(kelvin: kelvin)
-      }
-      if let torch = settings["torch"] as? Bool {
-        try controller.setTorch(enabled: torch)
-      }
-      resolve(true)
-    } catch {
-      reject("CAMERA_SETTINGS_ERR", error.localizedDescription, error)
     }
+  }
+
+  @objc
+  public func focusAtPoint(
+    _ x: Double,
+    y: Double,
+    resolver resolve: @escaping RCTPromiseResolveBlock,
+    rejecter reject: @escaping RCTPromiseRejectBlock
+  ) {
+    controller.focusAtPoint(x: x, y: y) { ok in
+      resolve(ok)
+    }
+  }
+
+  @objc
+  public func setZoom(
+    _ factor: Double,
+    resolver resolve: @escaping RCTPromiseResolveBlock,
+    rejecter reject: @escaping RCTPromiseRejectBlock
+  ) {
+    controller.setZoom(factor) { applied in
+      resolve(applied)
+    }
+  }
+
+  @objc
+  public func setQrScanning(
+    _ enabled: Bool,
+    resolver resolve: @escaping RCTPromiseResolveBlock,
+    rejecter reject: @escaping RCTPromiseRejectBlock
+  ) {
+    controller.setQrScanning(enabled: enabled)
+    resolve(true)
   }
 
   @objc
@@ -76,16 +173,7 @@ public final class CineCameraModule: NSObject {
     resolver resolve: @escaping RCTPromiseResolveBlock,
     rejecter reject: @escaping RCTPromiseRejectBlock
   ) {
-    let enabled = (settings["enabled"] as? Bool) ?? false
-    if enabled {
-      beautyWhitening = ((settings["skinWhitening"] as? NSNumber)?.floatValue ?? 0) / 100.0
-      beautySmoothing = ((settings["skinSmoothing"] as? NSNumber)?.floatValue ?? 0) / 100.0
-      beautyWarmth = ((settings["warmth"] as? NSNumber)?.floatValue ?? 0) / 50.0
-    } else {
-      beautyWhitening = 0
-      beautySmoothing = 0
-      beautyWarmth = 0
-    }
+    controller.applyBeauty(settings)
     resolve(true)
   }
 
@@ -95,15 +183,8 @@ public final class CineCameraModule: NSObject {
     resolver resolve: @escaping RCTPromiseResolveBlock,
     rejecter reject: @escaping RCTPromiseRejectBlock
   ) {
-    let result = controller.captureStillPhotoData()
-    if let photo = result {
-      resolve([
-        "width": photo.width,
-        "height": photo.height,
-        "base64Jpeg": photo.jpegData.base64EncodedString(),
-      ])
-    } else {
-      resolve(NSNull())
+    controller.captureStillPhoto(applyBeauty: applyBeauty) { result in
+      resolve(result ?? NSNull())
     }
   }
 
@@ -113,8 +194,9 @@ public final class CineCameraModule: NSObject {
     resolver resolve: @escaping RCTPromiseResolveBlock,
     rejecter reject: @escaping RCTPromiseRejectBlock
   ) {
-    let path = controller.startLocalRecording(fileName: outputFileName)
-    resolve(["filePath": path])
+    controller.startLocalRecording(fileName: outputFileName) { info in
+      resolve(info)
+    }
   }
 
   @objc
@@ -122,11 +204,34 @@ public final class CineCameraModule: NSObject {
     _ resolve: @escaping RCTPromiseResolveBlock,
     rejecter reject: @escaping RCTPromiseRejectBlock
   ) {
-    let info = controller.stopLocalRecording()
-    resolve([
-      "filePath": info.filePath,
-      "durationMs": info.durationMs,
-    ])
+    controller.stopLocalRecording { info in
+      resolve(info)
+    }
+  }
+
+  @objc
+  public func getLiveTelemetry(
+    _ resolve: @escaping RCTPromiseResolveBlock,
+    rejecter reject: @escaping RCTPromiseRejectBlock
+  ) {
+    resolve(controller.getLiveTelemetry())
+  }
+
+  @objc
+  public func getRecordedClips(
+    _ resolve: @escaping RCTPromiseResolveBlock,
+    rejecter reject: @escaping RCTPromiseRejectBlock
+  ) {
+    resolve(controller.getRecordedClips())
+  }
+
+  @objc
+  public func deleteRecordedClip(
+    _ filePath: String,
+    resolver resolve: @escaping RCTPromiseResolveBlock,
+    rejecter reject: @escaping RCTPromiseRejectBlock
+  ) {
+    resolve(controller.deleteRecordedClip(filePath: filePath))
   }
 
   @objc

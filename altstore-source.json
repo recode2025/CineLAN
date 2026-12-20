@@ -22,11 +22,11 @@
       "versions": [
         {
           "version": "0.1.0",
-          "buildVersion": "2",
-          "date": "2026-12-20T04:40:51Z",
-          "localizedDescription": "v0.1.0 (build 2): Adopt UIScene lifecycle (SceneDelegate + UIApplicationSceneManifest) to fix immediate launch crash on iOS 27+.",
+          "buildVersion": "3",
+          "date": "2026-12-20T04:52:28Z",
+          "localizedDescription": "v0.1.0 (build 3): Full Blackmagic-style native AVFoundation/Metal cinema camera viewfinder, manual ISO/shutter/focus/WB/EV/zoom/lens controls, hardware .mov recording to Photos, Metal beauty photo capture, built-in QR scanner, and live Mobile Director switcher.",
           "downloadURL": "https://github.com/recode2025/CineLAN/releases/download/v0.1.0/CineLAN-0.1.0-ios-unsigned.ipa",
-          "size": 13586582,
+          "size": 13666794,
           "minOSVersion": "15.1"
         }
       ],
