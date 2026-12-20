@@ -326,8 +326,9 @@ export const CameraScreen: React.FC<{ onSwitchToDirector: () => void }> = ({
     };
   }, [bootstrapCamera]);
 
-  // Poll hardware telemetry (250ms for smooth audio VU & live ISO/shutter/activeLens)
+  // Poll hardware telemetry only after camera permission is granted
   useEffect(() => {
+    if (permissionState !== 'granted') return;
     const timer = setInterval(() => {
       void CineCameraBridge.getLiveTelemetry().then((t) => {
         setTelemetry(t);
@@ -339,7 +340,7 @@ export const CameraScreen: React.FC<{ onSwitchToDirector: () => void }> = ({
       });
     }, 250);
     return () => clearInterval(timer);
-  }, []);
+  }, [permissionState]);
 
   // High-frequency timecode ticker while recording
   useEffect(() => {
@@ -1034,8 +1035,10 @@ export const CameraScreen: React.FC<{ onSwitchToDirector: () => void }> = ({
             objectFit="cover"
             mirror={position === 'front'}
           />
-        ) : (
+        ) : permissionState === 'granted' ? (
           <CineCameraPreview style={StyleSheet.absoluteFill} resizeMode="cover" />
+        ) : (
+          <View style={[StyleSheet.absoluteFill, { backgroundColor: '#000' }]} />
         )}
 
         {/* Frame Guides */}
