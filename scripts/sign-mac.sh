@@ -66,7 +66,7 @@ case "$MODE" in
       (cd "$ROOT_DIR" && pnpm package:mac)
     fi
     echo "[CineLAN macOS] Ad-hoc signing local app..."
-    codesign --force --deep --sign - "$APP_PATH"
+    codesign --force --deep --entitlements "$ENTITLEMENTS" --sign - "$APP_PATH"
     xattr -cr "$APP_PATH"
     codesign --verify --deep --strict --verbose=2 "$APP_PATH"
     echo "[CineLAN macOS] Ad-hoc signing complete: $APP_PATH"

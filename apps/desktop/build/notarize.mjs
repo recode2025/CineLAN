@@ -4,36 +4,52 @@ import os from 'node:os';
 import path from 'node:path';
 
 /**
- * Electron Builder `afterSign` hook for macOS Apple Notarization using native `xcrun notarytool`.
+ * Electron Builder `afterSign` hook for macOS:
+ * 1) When Developer ID code signing is skipped (e.g. `CSC_IDENTITY_AUTO_DISCOVERY=false`),
+ *    re-applies a clean, valid deep ad-hoc signature so Apple Silicon macOS never reports
+ *    "code has no resources but signature indicates they must be present" / "is damaged".
+ * 2) When signed with a Developer ID Application certificate and Apple credentials are present,
+ *    submits the app to Apple Notary Service via native `xcrun notarytool` and staples the ticket.
  *
- * Skips cleanly when signing is disabled (`CSC_IDENTITY_AUTO_DISCOVERY=false`),
- * `SKIP_NOTARIZE=1`, or no Apple notarization credentials are provided.
- *
- * Supported credential modes:
- * 1) Keychain profile (recommended for local Macs):
- *    APPLE_KEYCHAIN_PROFILE="cinelan-notary"
- *    (created via: xcrun notarytool store-credentials "cinelan-notary" ...)
- *
- * 2) App Store Connect API Key (recommended for CI/CD):
- *    APPLE_API_KEY="/path/to/AuthKey_XXXXXXXXXX.p8"
- *    APPLE_API_KEY_ID="XXXXXXXXXX"
- *    APPLE_API_ISSUER="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
- *
- * 3) Apple ID + App-Specific Password:
- *    APPLE_ID="you@example.com"
- *    APPLE_APP_SPECIFIC_PASSWORD="xxxx-xxxx-xxxx-xxxx"
- *    APPLE_TEAM_ID="752UCQ8U35"
+ * Supported notarization credential modes:
+ * - Keychain profile: APPLE_KEYCHAIN_PROFILE="cinelan-notary"
+ * - App Store Connect API Key: APPLE_API_KEY, APPLE_API_KEY_ID, APPLE_API_ISSUER
+ * - Apple ID + App-Specific Password: APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID
  */
-export default async function notarize(context) {
+export default async function afterSign(context) {
   if (context.electronPlatformName !== 'darwin') {
     return;
   }
 
-  if (
-    process.env.SKIP_NOTARIZE === '1' ||
-    process.env.CSC_IDENTITY_AUTO_DISCOVERY === 'false'
-  ) {
-    console.log('[CineLAN Notarize] Skipped (unsigned / SKIP_NOTARIZE=1).');
+  const appName = context.packager.appInfo.productFilename;
+  const appPath = path.join(context.appOutDir, `${appName}.app`);
+  const entitlementsPath = path.resolve(import.meta.dirname, 'entitlements.mac.plist');
+
+  let signatureValid = false;
+  try {
+    execFileSync('codesign', ['--verify', '--deep', '--strict', appPath], { stdio: 'ignore' });
+    signatureValid = true;
+  } catch {
+    signatureValid = false;
+  }
+
+  if (process.env.CSC_IDENTITY_AUTO_DISCOVERY === 'false' || !signatureValid) {
+    console.log(`[CineLAN Sign] Applying clean deep ad-hoc signature to ${appPath}...`);
+    const args = ['--force', '--deep', '--sign', '-'];
+    if (fs.existsSync(entitlementsPath)) {
+      args.push('--entitlements', entitlementsPath);
+    }
+    args.push(appPath);
+    execFileSync('codesign', args, { stdio: 'inherit' });
+    execFileSync('codesign', ['--verify', '--deep', '--strict', '--verbose=2', appPath], {
+      stdio: 'inherit',
+    });
+    console.log('[CineLAN Sign] Deep ad-hoc signature verified cleanly.');
+    return;
+  }
+
+  if (process.env.SKIP_NOTARIZE === '1') {
+    console.log('[CineLAN Notarize] Skipped (SKIP_NOTARIZE=1).');
     return;
   }
 
@@ -61,8 +77,6 @@ export default async function notarize(context) {
     return;
   }
 
-  const appName = context.packager.appInfo.productFilename;
-  const appPath = path.join(context.appOutDir, `${appName}.app`);
   const tmpZip = path.join(os.tmpdir(), `${appName.replace(/\s+/g, '-')}-notarize-${Date.now()}.zip`);
 
   try {
