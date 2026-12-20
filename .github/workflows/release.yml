@@ -1,0 +1,131 @@
+name: Build & Release CineLAN
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v0.2.0)'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: macos-15
+    env:
+      GH_TOKEN: ${{ github.token }}
+
+    steps:
+      - name: Check if release already has uploaded assets
+        id: check
+        run: |
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          if [[ "${{ github.event_name }}" == "push" ]]; then
+            ASSET_COUNT="$(gh release view "$TAG" --repo "${{ github.repository }}" --json assets -q '.assets | length' 2>/dev/null || echo 0)"
+            if [[ "${ASSET_COUNT}" -gt 0 ]]; then
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+              echo "::notice::Release ${TAG} already has ${ASSET_COUNT} uploaded assets; skipping duplicate tag build."
+              exit 0
+            fi
+          fi
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout repository
+        if: steps.check.outputs.skip != 'true'
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        if: steps.check.outputs.skip != 'true'
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.4.2
+
+      - name: Setup Node.js 24
+        if: steps.check.outputs.skip != 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        if: steps.check.outputs.skip != 'true'
+        run: pnpm install --frozen-lockfile
+
+      - name: Run typecheck and unit tests
+        if: steps.check.outputs.skip != 'true'
+        run: pnpm typecheck && pnpm test
+
+      - name: Build desktop (macOS arm64 & Windows x64)
+        if: steps.check.outputs.skip != 'true'
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          pnpm build
+          if [[ -n "${CSC_LINK:-}" ]]; then
+            pnpm --filter @cinelan/desktop package:mac:signed
+          else
+            pnpm --filter @cinelan/desktop package:mac
+          fi
+          pnpm --filter @cinelan/desktop package:win
+
+      - name: Build iOS unsigned IPA
+        if: steps.check.outputs.skip != 'true'
+        run: |
+          xcodebuild -downloadComponent MetalToolchain || true
+          bash scripts/package-ios.sh --mode unsigned
+
+      - name: Setup JDK 21 & Android SDK components
+        if: steps.check.outputs.skip != 'true'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Build Android APK
+        if: steps.check.outputs.skip != 'true'
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" \
+            "platform-tools" "platforms;android-36" "build-tools;36.0.0" "cmake;3.22.1" "ndk;27.1.12297006"
+          bash scripts/package-android.sh --apk
+
+      - name: Publish GitHub Release
+        if: steps.check.outputs.skip != 'true'
+        run: |
+          TAG="${{ steps.check.outputs.tag }}"
+          gh release create "$TAG" \
+            "apps/desktop/release/"*.dmg \
+            "apps/desktop/release/"*-mac.zip \
+            "apps/desktop/release/"*-Setup.exe \
+            "apps/mobile/release/ios/"*-ios-unsigned.ipa \
+            "apps/mobile/release/android/"*-android-release.apk \
+            --title "CineLAN ${TAG}" \
+            --generate-notes || \
+          gh release upload "$TAG" \
+            "apps/desktop/release/"*.dmg \
+            "apps/desktop/release/"*-mac.zip \
+            "apps/desktop/release/"*-Setup.exe \
+            "apps/mobile/release/ios/"*-ios-unsigned.ipa \
+            "apps/mobile/release/android/"*-android-release.apk \
+            --clobber
+
+      - name: Update AltStore / SideStore source JSON
+        if: steps.check.outputs.skip != 'true'
+        run: |
+          TAG="${{ steps.check.outputs.tag }}"
+          IPA_FILE="$(ls apps/mobile/release/ios/*-ios-unsigned.ipa | head -n 1)"
+          IPA_NAME="$(basename "$IPA_FILE")"
+          URL="https://github.com/${{ github.repository }}/releases/download/${TAG}/${IPA_NAME}"
+          node scripts/update-altstore-source.mjs "$TAG" "$URL" "$IPA_FILE" "CineLAN ${TAG} release"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add altstore-source.json
+          git diff --cached --quiet || (git commit -m "chore: update altstore-source.json for ${TAG}" && git push origin HEAD:main)

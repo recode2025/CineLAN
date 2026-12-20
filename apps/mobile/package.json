@@ -1,0 +1,31 @@
+{
+  "name": "@cinelan/mobile",
+  "version": "0.1.0",
+  "private": true,
+  "description": "CineLAN Mobile Unified App (iOS & Android — Camera & Director Dual-Role)",
+  "main": "src/App.tsx",
+  "scripts": {
+    "start": "react-native start",
+    "ios": "react-native run-ios",
+    "android": "react-native run-android",
+    "bundle:ios": "react-native bundle --platform ios --dev false --entry-file index.js --bundle-output ios/main.jsbundle --assets-dest ios",
+    "bundle:android": "react-native bundle --platform android --dev false --entry-file index.js --bundle-output android/app/src/main/assets/index.android.bundle --assets-dest android/app/src/main/res",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@cinelan/protocol": "workspace:*",
+    "react": "^19.3.1",
+    "react-native": "^0.89.1",
+    "react-native-webrtc": "^155.0.2"
+  },
+  "devDependencies": {
+    "@react-native-community/cli": "^21.1.2",
+    "@react-native-community/cli-platform-android": "^21.1.2",
+    "@react-native-community/cli-platform-ios": "^21.1.2",
+    "@react-native/babel-preset": "0.89.1",
+    "@react-native/community-cli-plugin": "0.89.1",
+    "@react-native/metro-config": "0.89.1",
+    "@types/react": "^19.3.4",
+    "typescript": "^7.1.2"
+  }
+}

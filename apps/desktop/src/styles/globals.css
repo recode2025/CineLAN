@@ -1,0 +1,234 @@
+@import "tailwindcss";
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  /* Studio surfaces */
+  --color-chrome: var(--chrome);
+  --color-panel: var(--panel);
+  --color-raised: var(--raised);
+  --color-raised-hover: var(--raised-hover);
+  --color-well: var(--well);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-subtle: var(--subtle);
+
+  /* Signal colours */
+  --color-tally-pgm: var(--tally-pgm);
+  --color-tally-pvw: var(--tally-pvw);
+  --color-signal: var(--signal);
+  --color-cinema-amber: var(--signal);
+
+  --font-sans: "IBM Plex Sans", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI",
+    "Microsoft YaHei", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", "SF Mono", Menlo, Consolas, "PingFang SC", monospace;
+
+  --radius-sm: 3px;
+  --radius-md: 5px;
+  --radius-lg: 7px;
+  --radius-xl: 9px;
+}
+
+:root {
+  --radius: 7px;
+
+  --chrome: #0a0a0b;
+  --background: #0d0d0f;
+  --panel: #131315;
+  --raised: #1b1b1e;
+  --raised-hover: #232327;
+  --well: #08080a;
+  --line: rgba(255, 255, 255, 0.07);
+  --line-strong: rgba(255, 255, 255, 0.11);
+
+  --foreground: #e8e8ea;
+  --subtle: #6c6c74;
+
+  --card: var(--panel);
+  --card-foreground: var(--foreground);
+  --popover: #18181b;
+  --popover-foreground: var(--foreground);
+  --primary: #ececee;
+  --primary-foreground: #0d0d0f;
+  --secondary: var(--raised);
+  --secondary-foreground: #d4d4d8;
+  --muted: #18181b;
+  --muted-foreground: #9a9aa3;
+  --accent: var(--raised-hover);
+  --accent-foreground: #fafafa;
+  --destructive: #d9363e;
+  --destructive-foreground: #ffffff;
+  --border: var(--line);
+  --input: var(--line-strong);
+  --ring: rgba(245, 165, 36, 0.55);
+
+  --tally-pgm: #e5484d;
+  --tally-pvw: #30a46c;
+  --signal: #f5a524;
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    overflow: hidden;
+    background-color: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    font-size: 13px;
+    line-height: 1.45;
+    font-feature-settings: "tnum" 0;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+    user-select: none;
+  }
+
+  button {
+    font: inherit;
+  }
+
+  ::selection {
+    background: rgba(245, 165, 36, 0.3);
+  }
+}
+
+@layer components {
+  /* Inspector / panel section heading */
+  .section-label {
+    font-size: 12px;
+    font-weight: 500;
+    color: #a1a1aa;
+    letter-spacing: 0.01em;
+  }
+
+  /* Keyboard key hint */
+  .kbd {
+    display: inline-flex;
+    height: 18px;
+    min-width: 18px;
+    align-items: center;
+    justify-content: center;
+    padding: 0 5px;
+    border-radius: 3px;
+    border: 1px solid var(--line-strong);
+    border-bottom-width: 2px;
+    background: var(--raised);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    line-height: 1;
+    color: #c4c4cc;
+  }
+
+  /* Broadcast tally tag (UMD style) */
+  .tally-tag {
+    display: inline-flex;
+    height: 16px;
+    align-items: center;
+    padding: 0 5px;
+    border-radius: 2px;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    line-height: 1;
+  }
+}
+
+@utility tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.app-drag {
+  -webkit-app-region: drag;
+}
+
+.app-no-drag {
+  -webkit-app-region: no-drag;
+}
+
+/* Subtle studio scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.1);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.2);
+  background-clip: padding-box;
+}
+
+/* Recording tally blink (hard on/off, like a hardware lamp) */
+@keyframes tally-blink {
+  0%, 60% {
+    opacity: 1;
+  }
+  61%, 100% {
+    opacity: 0.25;
+  }
+}
+
+.animate-tally-pulse {
+  animation: tally-blink 1.2s steps(1, end) infinite;
+}
+
+/* Hardware-accelerated dialog animations (centered via flex parent — never collides with translate!) */
+@keyframes modal-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 4px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.animate-modal-in,
+[data-state='open'].data-\[state\=open\]\:animate-modal-in {
+  animation: modal-in 140ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.animate-fade-in,
+[data-state='open'].data-\[state\=open\]\:animate-fade-in {
+  animation: fade-in 120ms ease-out;
+}

@@ -1,0 +1,520 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 46;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		00FD3F937C260B9E62D19BFD /* Metal.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = AA09CD78DBD8BAEF3E71669D /* Metal.framework */; };
+		01D27D2EBBC3556768387939 /* UIKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 8662E4B8CC40CAAC2BB4C7B0 /* UIKit.framework */; };
+		0B56A24277C2B7923FD7225B /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 2C34887C37CB5CB972D0ACC8 /* PrivacyInfo.xcprivacy */; };
+		0DADBE2E373051AA46286532 /* CoreMedia.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = EAC0A13347F637FDB0982AE3 /* CoreMedia.framework */; };
+		1517FC0FC67A49BB355BB83F /* CineCameraController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C575C50C93D5292AE63ABB87 /* CineCameraController.swift */; };
+		314BD372B226243105D03697 /* SkinBeautyMetalFilter.metal in Sources */ = {isa = PBXBuildFile; fileRef = 64CFF785E7320E70A5548556 /* SkinBeautyMetalFilter.metal */; };
+		3B9BACB1726BEC8095815767 /* CineCameraModule.m in Sources */ = {isa = PBXBuildFile; fileRef = F19983C71CC5F9C215FE8D78 /* CineCameraModule.m */; };
+		3FEFDC2D1C058A6CCBF18C96 /* CoreVideo.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 28E6DA80B711066C75C97950 /* CoreVideo.framework */; };
+		4D651087CA2A875A127553CC /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 2B90C3E40A4B1DD44F364726 /* Foundation.framework */; };
+		553DC718478EC1591D26FFB7 /* MetalKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 023F7E2326BAF0E5522B78A2 /* MetalKit.framework */; };
+		884BF4B3F0DA43CE4BD52BDB /* AVFoundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C0C4C7E4D0994B8E9758B641 /* AVFoundation.framework */; };
+		90157AFA3833EB91A88C308C /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 447D3CF706B2B71CED49B688 /* AppDelegate.swift */; };
+		9F1A3C45DE21CC1B1C0FF4F0 /* libPods-CineLAN.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 325199C3A7011A0CC29CBFFD /* libPods-CineLAN.a */; };
+		C41403395D7E942A7781DA58 /* CineCameraModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6AF57186BD2AECEA38C2DA3 /* CineCameraModule.swift */; };
+		C8CF8357E4BA0FEE70162506 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = E935D2C344FF5B03C6AC710C /* Assets.xcassets */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		023F7E2326BAF0E5522B78A2 /* MetalKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = MetalKit.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS.sdk/System/Library/Frameworks/MetalKit.framework; sourceTree = DEVELOPER_DIR; };
+		28E6DA80B711066C75C97950 /* CoreVideo.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreVideo.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS.sdk/System/Library/Frameworks/CoreVideo.framework; sourceTree = DEVELOPER_DIR; };
+		2B90C3E40A4B1DD44F364726 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
+		2C34887C37CB5CB972D0ACC8 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; includeInIndex = 1; name = PrivacyInfo.xcprivacy; path = ../PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		2F5FBD53E62D11E5DA7F5B66 /* Pods-CineLAN.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-CineLAN.debug.xcconfig"; path = "Target Support Files/Pods-CineLAN/Pods-CineLAN.debug.xcconfig"; sourceTree = "<group>"; };
+		325199C3A7011A0CC29CBFFD /* libPods-CineLAN.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = "libPods-CineLAN.a"; sourceTree = BUILT_PRODUCTS_DIR; };
+		447D3CF706B2B71CED49B688 /* AppDelegate.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
+		64CFF785E7320E70A5548556 /* SkinBeautyMetalFilter.metal */ = {isa = PBXFileReference; includeInIndex = 1; path = SkinBeautyMetalFilter.metal; sourceTree = "<group>"; };
+		7BE7B9285F2D3C6B145A8135 /* CineLAN-Bridging-Header.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = "CineLAN-Bridging-Header.h"; sourceTree = "<group>"; };
+		7FF7D068CBAA7D0541313609 /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		8662E4B8CC40CAAC2BB4C7B0 /* UIKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = UIKit.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS.sdk/System/Library/Frameworks/UIKit.framework; sourceTree = DEVELOPER_DIR; };
+		8CAF2105C80F59341DB646C6 /* Pods-CineLAN.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-CineLAN.release.xcconfig"; path = "Target Support Files/Pods-CineLAN/Pods-CineLAN.release.xcconfig"; sourceTree = "<group>"; };
+		98A0F4EBC7A7074048A11DF8 /* CineLAN.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = CineLAN.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		AA09CD78DBD8BAEF3E71669D /* Metal.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Metal.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS.sdk/System/Library/Frameworks/Metal.framework; sourceTree = DEVELOPER_DIR; };
+		B6AF57186BD2AECEA38C2DA3 /* CineCameraModule.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CineCameraModule.swift; sourceTree = "<group>"; };
+		C0C4C7E4D0994B8E9758B641 /* AVFoundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AVFoundation.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS.sdk/System/Library/Frameworks/AVFoundation.framework; sourceTree = DEVELOPER_DIR; };
+		C575C50C93D5292AE63ABB87 /* CineCameraController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CineCameraController.swift; sourceTree = "<group>"; };
+		E935D2C344FF5B03C6AC710C /* Assets.xcassets */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		EAC0A13347F637FDB0982AE3 /* CoreMedia.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreMedia.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS.sdk/System/Library/Frameworks/CoreMedia.framework; sourceTree = DEVELOPER_DIR; };
+		F19983C71CC5F9C215FE8D78 /* CineCameraModule.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = CineCameraModule.m; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		22DA0B4734CD6776F2543E41 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				4D651087CA2A875A127553CC /* Foundation.framework in Frameworks */,
+				884BF4B3F0DA43CE4BD52BDB /* AVFoundation.framework in Frameworks */,
+				0DADBE2E373051AA46286532 /* CoreMedia.framework in Frameworks */,
+				3FEFDC2D1C058A6CCBF18C96 /* CoreVideo.framework in Frameworks */,
+				00FD3F937C260B9E62D19BFD /* Metal.framework in Frameworks */,
+				553DC718478EC1591D26FFB7 /* MetalKit.framework in Frameworks */,
+				01D27D2EBBC3556768387939 /* UIKit.framework in Frameworks */,
+				9F1A3C45DE21CC1B1C0FF4F0 /* libPods-CineLAN.a in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		2688AB6B4951360526797617 = {
+			isa = PBXGroup;
+			children = (
+				C69EEC329BCAB9D680AA211B /* Products */,
+				D94E9B4C00F1F6499DE4B3DF /* Frameworks */,
+				BBA85047626CF21C8C661705 /* CineLAN */,
+				951A25BFB13BA7F0A5FFBAB4 /* CineCameraModule */,
+				57A45BF03D07DF4F7305B2F5 /* Pods */,
+			);
+			sourceTree = "<group>";
+		};
+		57A45BF03D07DF4F7305B2F5 /* Pods */ = {
+			isa = PBXGroup;
+			children = (
+				8CAF2105C80F59341DB646C6 /* Pods-CineLAN.release.xcconfig */,
+				2F5FBD53E62D11E5DA7F5B66 /* Pods-CineLAN.debug.xcconfig */,
+			);
+			name = Pods;
+			path = Pods;
+			sourceTree = "<group>";
+		};
+		77106EC819CDD330044E1E48 /* iOS */ = {
+			isa = PBXGroup;
+			children = (
+				2B90C3E40A4B1DD44F364726 /* Foundation.framework */,
+				C0C4C7E4D0994B8E9758B641 /* AVFoundation.framework */,
+				EAC0A13347F637FDB0982AE3 /* CoreMedia.framework */,
+				28E6DA80B711066C75C97950 /* CoreVideo.framework */,
+				AA09CD78DBD8BAEF3E71669D /* Metal.framework */,
+				023F7E2326BAF0E5522B78A2 /* MetalKit.framework */,
+				8662E4B8CC40CAAC2BB4C7B0 /* UIKit.framework */,
+			);
+			name = iOS;
+			sourceTree = "<group>";
+		};
+		951A25BFB13BA7F0A5FFBAB4 /* CineCameraModule */ = {
+			isa = PBXGroup;
+			children = (
+				C575C50C93D5292AE63ABB87 /* CineCameraController.swift */,
+				B6AF57186BD2AECEA38C2DA3 /* CineCameraModule.swift */,
+				F19983C71CC5F9C215FE8D78 /* CineCameraModule.m */,
+				64CFF785E7320E70A5548556 /* SkinBeautyMetalFilter.metal */,
+			);
+			name = CineCameraModule;
+			path = CineCameraModule;
+			sourceTree = "<group>";
+		};
+		BBA85047626CF21C8C661705 /* CineLAN */ = {
+			isa = PBXGroup;
+			children = (
+				447D3CF706B2B71CED49B688 /* AppDelegate.swift */,
+				7BE7B9285F2D3C6B145A8135 /* CineLAN-Bridging-Header.h */,
+				7FF7D068CBAA7D0541313609 /* Info.plist */,
+				E935D2C344FF5B03C6AC710C /* Assets.xcassets */,
+				2C34887C37CB5CB972D0ACC8 /* PrivacyInfo.xcprivacy */,
+			);
+			name = CineLAN;
+			path = CineLAN;
+			sourceTree = "<group>";
+		};
+		C69EEC329BCAB9D680AA211B /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				98A0F4EBC7A7074048A11DF8 /* CineLAN.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		D94E9B4C00F1F6499DE4B3DF /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				77106EC819CDD330044E1E48 /* iOS */,
+				325199C3A7011A0CC29CBFFD /* libPods-CineLAN.a */,
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		F9011A37FB891FE7273AB51B /* CineLAN */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = AA314014259FA7216EFA7992 /* Build configuration list for PBXNativeTarget "CineLAN" */;
+			buildPhases = (
+				47A739C1302FC66BDE9DED5D /* [CP] Check Pods Manifest.lock */,
+				D78F57B374D34FA1C5520F0F /* Sources */,
+				22DA0B4734CD6776F2543E41 /* Frameworks */,
+				B0C54663F64EBA140846B0C0 /* Resources */,
+				00DD1BFF1BD5951E006B06BC /* Bundle React Native code and images */,
+				7D68E93F6CAA662749BF843C /* [CP] Embed Pods Frameworks */,
+				6DC79FD914E52C4884E9082A /* [CP] Copy Pods Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = CineLAN;
+			productName = CineLAN;
+			productReference = 98A0F4EBC7A7074048A11DF8 /* CineLAN.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		A0799DE773E42B5D23198C11 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+			};
+			buildConfigurationList = 6257B93C803EDB819147DF1B /* Build configuration list for PBXProject "CineLAN" */;
+			compatibilityVersion = "Xcode 3.2";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = 2688AB6B4951360526797617;
+			minimizedProjectReferenceProxies = 0;
+			preferredProjectObjectVersion = 100;
+			productRefGroup = C69EEC329BCAB9D680AA211B /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				F9011A37FB891FE7273AB51B /* CineLAN */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		B0C54663F64EBA140846B0C0 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C8CF8357E4BA0FEE70162506 /* Assets.xcassets in Resources */,
+				0B56A24277C2B7923FD7225B /* PrivacyInfo.xcprivacy in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		00DD1BFF1BD5951E006B06BC /* Bundle React Native code and images */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+				"$(SRCROOT)/.xcode.env.local",
+				"$(SRCROOT)/.xcode.env",
+			);
+			name = "Bundle React Native code and images";
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -e\n\nWITH_ENVIRONMENT=\"$REACT_NATIVE_PATH/scripts/xcode/with-environment.sh\"\nREACT_NATIVE_XCODE=\"$REACT_NATIVE_PATH/scripts/react-native-xcode.sh\"\n\n/bin/sh -c \"$WITH_ENVIRONMENT $REACT_NATIVE_XCODE\"\n";
+		};
+		47A739C1302FC66BDE9DED5D /* [CP] Check Pods Manifest.lock */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"${PODS_PODFILE_DIR_PATH}/Podfile.lock",
+				"${PODS_ROOT}/Manifest.lock",
+			);
+			name = "[CP] Check Pods Manifest.lock";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(DERIVED_FILE_DIR)/Pods-CineLAN-checkManifestLockResult.txt",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "diff \"${PODS_PODFILE_DIR_PATH}/Podfile.lock\" \"${PODS_ROOT}/Manifest.lock\" > /dev/null\nif [ $? != 0 ] ; then\n    # print error to STDERR\n    echo \"error: The sandbox is not in sync with the Podfile.lock. Run 'pod install' or update your CocoaPods installation.\" >&2\n    exit 1\nfi\n# This output is used by Xcode 'outputs' to avoid re-running this script phase.\necho \"SUCCESS\" > \"${SCRIPT_OUTPUT_FILE_0}\"\n";
+			showEnvVarsInLog = 0;
+		};
+		6DC79FD914E52C4884E9082A /* [CP] Copy Pods Resources */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+				"${PODS_ROOT}/Target Support Files/Pods-CineLAN/Pods-CineLAN-resources.sh",
+				"${PODS_CONFIGURATION_BUILD_DIR}/React-cxxreact/React-cxxreact_privacy.bundle",
+				"${PODS_CONFIGURATION_BUILD_DIR}/React-timing/React-timing_privacy.bundle",
+			);
+			name = "[CP] Copy Pods Resources";
+			outputPaths = (
+				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/React-cxxreact_privacy.bundle",
+				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/React-timing_privacy.bundle",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "\"${PODS_ROOT}/Target Support Files/Pods-CineLAN/Pods-CineLAN-resources.sh\"\n";
+			showEnvVarsInLog = 0;
+		};
+		7D68E93F6CAA662749BF843C /* [CP] Embed Pods Frameworks */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+				"${PODS_ROOT}/Target Support Files/Pods-CineLAN/Pods-CineLAN-frameworks.sh",
+				"${PODS_XCFRAMEWORKS_BUILD_DIR}/JitsiWebRTC/WebRTC.framework/WebRTC",
+				"${PODS_XCFRAMEWORKS_BUILD_DIR}/React-Core-prebuilt/React.framework/React",
+				"${PODS_XCFRAMEWORKS_BUILD_DIR}/ReactNativeDependencies/ReactNativeDependencies.framework/ReactNativeDependencies",
+				"${PODS_XCFRAMEWORKS_BUILD_DIR}/hermes-engine/Pre-built/hermesvm.framework/hermesvm",
+			);
+			name = "[CP] Embed Pods Frameworks";
+			outputPaths = (
+				"${TARGET_BUILD_DIR}/${FRAMEWORKS_FOLDER_PATH}/WebRTC.framework",
+				"${TARGET_BUILD_DIR}/${FRAMEWORKS_FOLDER_PATH}/React.framework",
+				"${TARGET_BUILD_DIR}/${FRAMEWORKS_FOLDER_PATH}/ReactNativeDependencies.framework",
+				"${TARGET_BUILD_DIR}/${FRAMEWORKS_FOLDER_PATH}/hermesvm.framework",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "\"${PODS_ROOT}/Target Support Files/Pods-CineLAN/Pods-CineLAN-frameworks.sh\"\n";
+			showEnvVarsInLog = 0;
+		};
+/* End PBXShellScriptBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		D78F57B374D34FA1C5520F0F /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				90157AFA3833EB91A88C308C /* AppDelegate.swift in Sources */,
+				1517FC0FC67A49BB355BB83F /* CineCameraController.swift in Sources */,
+				C41403395D7E942A7781DA58 /* CineCameraModule.swift in Sources */,
+				3B9BACB1726BEC8095815767 /* CineCameraModule.m in Sources */,
+				314BD372B226243105D03697 /* SkinBeautyMetalFilter.metal in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		0378868666F472526F5C65F8 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 2F5FBD53E62D11E5DA7F5B66 /* Pods-CineLAN.debug.xcconfig */;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_BITCODE = NO;
+				INFOPLIST_FILE = CineLAN/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.1;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.cinelan.mobile;
+				PRODUCT_NAME = CineLAN;
+				SDKROOT = iphoneos;
+				SWIFT_OBJC_BRIDGING_HEADER = "CineLAN/CineLAN-Bridging-Header.h";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		1CCB7CC4B7286929AEEC6855 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "c++20";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				OTHER_CFLAGS = (
+					"$(inherited)",
+					"-DRCT_REMOVE_LEGACY_ARCH=1",
+				);
+				OTHER_CPLUSPLUSFLAGS = (
+					"$(inherited)",
+					"-DRCT_REMOVE_LEGACY_ARCH=1",
+				);
+				PODFILE_DIR = "$(SRCROOT)";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				REACT_NATIVE_PATH = "${PODS_ROOT}/../../../../node_modules/.pnpm/react-native@0.89.1_@babel+core@7.29.21_supports-color@8.1.1__@react-native-community+c_76edc69e6b82344d8e37bdddf1c9f7d1/node_modules/react-native";
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+				USE_HERMES = true;
+			};
+			name = Release;
+		};
+		9F9A83B99548F3A027F6F309 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "c++20";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"DEBUG=1",
+					"$(inherited)",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				OTHER_CFLAGS = (
+					"$(inherited)",
+					"-DRCT_REMOVE_LEGACY_ARCH=1",
+				);
+				OTHER_CPLUSPLUSFLAGS = (
+					"$(inherited)",
+					"-DRCT_REMOVE_LEGACY_ARCH=1",
+				);
+				PODFILE_DIR = "$(SRCROOT)";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				REACT_NATIVE_PATH = "${PODS_ROOT}/../../../../node_modules/.pnpm/react-native@0.89.1_@babel+core@7.29.21_supports-color@8.1.1__@react-native-community+c_76edc69e6b82344d8e37bdddf1c9f7d1/node_modules/react-native";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) DEBUG";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+				USE_HERMES = true;
+			};
+			name = Debug;
+		};
+		B9FBA72A7CE48A6857F6A42A /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 8CAF2105C80F59341DB646C6 /* Pods-CineLAN.release.xcconfig */;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_BITCODE = NO;
+				INFOPLIST_FILE = CineLAN/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.1;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.cinelan.mobile;
+				PRODUCT_NAME = CineLAN;
+				SDKROOT = iphoneos;
+				SWIFT_OBJC_BRIDGING_HEADER = "CineLAN/CineLAN-Bridging-Header.h";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		6257B93C803EDB819147DF1B /* Build configuration list for PBXProject "CineLAN" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				9F9A83B99548F3A027F6F309 /* Debug */,
+				1CCB7CC4B7286929AEEC6855 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		AA314014259FA7216EFA7992 /* Build configuration list for PBXNativeTarget "CineLAN" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B9FBA72A7CE48A6857F6A42A /* Release */,
+				0378868666F472526F5C65F8 /* Debug */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = A0799DE773E42B5D23198C11 /* Project object */;
+}

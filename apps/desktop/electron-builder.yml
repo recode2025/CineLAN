@@ -1,0 +1,50 @@
+appId: com.cinelan.director
+productName: CineLAN Director
+directories:
+  output: release
+files:
+  - dist/**/*
+  - dist-electron/**/*
+  - build/icon.png
+  - package.json
+asar: true
+afterSign: build/notarize.mjs
+electronDownload:
+  mirror: https://npmmirror.com/mirrors/electron/
+mac:
+  icon: build/icon.icns
+  category: public.app-category.video
+  target:
+    - target: dmg
+      arch:
+        - arm64
+    - target: zip
+      arch:
+        - arm64
+  hardenedRuntime: true
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  extendInfo:
+    NSCameraUsageDescription: CineLAN needs camera access to preview and record local feeds.
+    NSMicrophoneUsageDescription: CineLAN needs microphone access for director audio and intercom.
+    NSScreenCaptureUsageDescription: CineLAN needs screen recording permission to add display capture as a camera input.
+    NSLocalNetworkUsageDescription: CineLAN discovers and connects to cameras on your local network or hotspot.
+    NSBonjourServices:
+      - _cinelan._tcp
+dmg:
+  artifactName: '${productName}-${version}-${arch}.${ext}'
+  title: '${productName} ${version}'
+win:
+  icon: build/icon.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+  artifactName: '${productName}-${version}-${arch}-Setup.${ext}'
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: CineLAN Director

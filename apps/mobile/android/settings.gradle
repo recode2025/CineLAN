@@ -1,0 +1,14 @@
+pluginManagement {
+    def rnGradlePluginDir = ["node", "--print", "const fs=require('fs'),p=require('path');const rn=p.dirname(fs.realpathSync(require.resolve('react-native/package.json')));p.dirname(require.resolve('@react-native/gradle-plugin/package.json',{paths:[process.cwd(),rn]}))"].execute(null, rootDir.parentFile).text.trim()
+    includeBuild(rnGradlePluginDir)
+}
+plugins {
+    id("com.facebook.react.settings")
+}
+extensions.configure(com.facebook.react.ReactSettingsExtension) { ex ->
+    ex.autolinkLibrariesFromCommand()
+}
+rootProject.name = "CineLAN"
+include(":app")
+def rnGradlePluginDir = ["node", "--print", "const fs=require('fs'),p=require('path');const rn=p.dirname(fs.realpathSync(require.resolve('react-native/package.json')));p.dirname(require.resolve('@react-native/gradle-plugin/package.json',{paths:[process.cwd(),rn]}))"].execute(null, rootDir.parentFile).text.trim()
+includeBuild(rnGradlePluginDir)

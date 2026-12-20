@@ -1,0 +1,133 @@
+name: Auto Resign iOS IPA
+
+on:
+  schedule:
+    # Run every 5 days at 02:00 UTC to keep signed IPA & OTA manifest fresh
+    - cron: '0 2 */5 * *'
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Release tag to re-sign (defaults to latest release)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  resign-ios-ipa:
+    runs-on: macos-15
+    env:
+      IOS_CERT_P12_BASE64: ${{ secrets.IOS_CERT_P12_BASE64 }}
+      IOS_CERT_PASSWORD: ${{ secrets.IOS_CERT_PASSWORD }}
+      IOS_PROVISION_PROFILE_BASE64: ${{ secrets.IOS_PROVISION_PROFILE_BASE64 }}
+      IOS_BUNDLE_ID: ${{ secrets.IOS_BUNDLE_ID }}
+      GH_TOKEN: ${{ github.token }}
+
+    steps:
+      - name: Check signing secrets availability
+        id: check
+        run: |
+          if [[ -z "${IOS_CERT_P12_BASE64}" || -z "${IOS_PROVISION_PROFILE_BASE64}" ]]; then
+            echo "has_secrets=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Cloud signing secrets (IOS_CERT_P12_BASE64 / IOS_PROVISION_PROFILE_BASE64) are not configured yet. Skipping cloud re-sign. Users can still auto-renew via SideStore/AltStore using altstore-source.json."
+          else
+            echo "has_secrets=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Resolve target release & download unsigned IPA
+        if: steps.check.outputs.has_secrets == 'true'
+        id: release
+        run: |
+          TAG="${{ github.event.inputs.release_tag }}"
+          if [[ -z "$TAG" ]]; then
+            TAG="$(gh release view --repo "${{ github.repository }}" --json tagName -q .tagName)"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          mkdir -p work
+          gh release download "$TAG" --repo "${{ github.repository }}" --pattern "*-ios-unsigned.ipa" --dir work
+          IPA_FILE="$(ls work/*-ios-unsigned.ipa | head -n 1)"
+          echo "ipa_file=${IPA_FILE}" >> "$GITHUB_OUTPUT"
+
+      - name: Import signing certificate & provisioning profile
+        if: steps.check.outputs.has_secrets == 'true'
+        id: cert
+        run: |
+          KEYCHAIN_PATH="$RUNNER_TEMP/cinelan-signing.keychain-db"
+          KEYCHAIN_PASS="$(openssl rand -hex 16)"
+
+          echo "$IOS_CERT_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          echo "$IOS_PROVISION_PROFILE_BASE64" | base64 --decode > "$RUNNER_TEMP/embedded.mobileprovision"
+
+          security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security import "$RUNNER_TEMP/cert.p12" -P "${IOS_CERT_PASSWORD}" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security list-keychains -d user -s "$KEYCHAIN_PATH"
+
+          SIGN_IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | awk -F'"' 'NR==1 {print $2}')"
+          if [[ -z "$SIGN_IDENTITY" ]]; then
+            echo "ERROR: Could not extract valid codesigning identity from IOS_CERT_P12_BASE64" >&2
+            exit 1
+          fi
+          echo "sign_identity=${SIGN_IDENTITY}" >> "$GITHUB_OUTPUT"
+
+          security cms -D -i "$RUNNER_TEMP/embedded.mobileprovision" > "$RUNNER_TEMP/profile.plist"
+          /usr/libexec/PlistBuddy -x -c 'Print :Entitlements' "$RUNNER_TEMP/profile.plist" > "$RUNNER_TEMP/entitlements.plist"
+          APP_ID="$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:application-identifier' "$RUNNER_TEMP/profile.plist")"
+          PROFILE_BUNDLE_ID="${APP_ID#*.}"
+          EXPIRES="$(/usr/libexec/PlistBuddy -c 'Print :ExpirationDate' "$RUNNER_TEMP/profile.plist")"
+          echo "bundle_id=${IOS_BUNDLE_ID:-$PROFILE_BUNDLE_ID}" >> "$GITHUB_OUTPUT"
+          echo "expires=${EXPIRES}" >> "$GITHUB_OUTPUT"
+          echo "Using identity: ${SIGN_IDENTITY}, Bundle ID: ${IOS_BUNDLE_ID:-$PROFILE_BUNDLE_ID}, Expires: ${EXPIRES}"
+
+      - name: Deep re-sign IPA
+        if: steps.check.outputs.has_secrets == 'true'
+        id: resign
+        run: |
+          TAG="${{ steps.release.outputs.tag }}"
+          VERSION="${TAG#v}"
+          IPA_IN="${{ steps.release.outputs.ipa_file }}"
+          SIGN_ID="${{ steps.cert.outputs.sign_identity }}"
+          BUNDLE_ID="${{ steps.cert.outputs.bundle_id }}"
+
+          rm -rf work/unzipped
+          unzip -q "$IPA_IN" -d work/unzipped
+          APP_DIR="$(find work/unzipped/Payload -maxdepth 1 -name '*.app' | head -n 1)"
+
+          if [[ "$BUNDLE_ID" != "*" && -n "$BUNDLE_ID" ]]; then
+            /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $BUNDLE_ID" "$APP_DIR/Info.plist"
+          fi
+
+          cp "$RUNNER_TEMP/embedded.mobileprovision" "$APP_DIR/embedded.mobileprovision"
+
+          if [[ -d "$APP_DIR/Frameworks" ]]; then
+            find "$APP_DIR/Frameworks" -maxdepth 1 \( -name '*.framework' -o -name '*.dylib' \) -print0 | while IFS= read -r -d '' fw; do
+              codesign --force --sign "$SIGN_ID" --timestamp=none "$fw"
+            done
+          fi
+
+          codesign --force --sign "$SIGN_ID" --entitlements "$RUNNER_TEMP/entitlements.plist" --timestamp=none "$APP_DIR"
+          codesign --verify --deep --strict --verbose=2 "$APP_DIR"
+
+          OUT_IPA="$PWD/work/CineLAN-${VERSION}-ios-signed.ipa"
+          (cd work/unzipped && zip -qry "$OUT_IPA" Payload)
+          echo "signed_ipa=${OUT_IPA}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload refreshed signed IPA to GitHub Release
+        if: steps.check.outputs.has_secrets == 'true'
+        run: |
+          gh release upload "${{ steps.release.outputs.tag }}" \
+            "${{ steps.resign.outputs.signed_ipa }}" \
+            --repo "${{ github.repository }}" \
+            --clobber
+          echo "Uploaded refreshed signed IPA (profile valid until ${{ steps.cert.outputs.expires }})"
+
+      - name: Cleanup temporary signing files
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/cinelan-signing.keychain-db" 2>/dev/null || true
+          rm -f "$RUNNER_TEMP/cert.p12" "$RUNNER_TEMP/embedded.mobileprovision" "$RUNNER_TEMP/profile.plist" "$RUNNER_TEMP/entitlements.plist"

@@ -1,0 +1,55 @@
+{
+  "name": "CineLAN Official Source",
+  "identifier": "com.cinelan.source",
+  "subtitle": "Open-source LAN & Hotspot Multi-Camera Director and Native Camera Suite",
+  "description": "Official AltStore / SideStore source for CineLAN iOS app. Add this source in SideStore or AltStore for automatic background signature renewal and one-tap updates.",
+  "iconURL": "https://raw.githubusercontent.com/recode2025/CineLAN/main/apps/mobile/ios/CineLAN/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
+  "website": "https://github.com/recode2025/CineLAN",
+  "tintColor": "#E11D48",
+  "featuredApps": [
+    "com.cinelan.mobile"
+  ],
+  "apps": [
+    {
+      "name": "CineLAN",
+      "bundleIdentifier": "com.cinelan.mobile",
+      "developerName": "CineLAN Contributors",
+      "subtitle": "LAN Multi-Camera & Portable Director",
+      "localizedDescription": "Zero-cloud LAN & hotspot multi-camera cinema camera and portable director app. Features native AVFoundation manual ISO/shutter/focus/WB control, Apple Metal real-time skin beauty shader, low-latency host-only WebRTC streaming, NTP clock-synced Multi-ISO recording, and instant switching between Camera Node and Mobile Director Console.",
+      "iconURL": "https://raw.githubusercontent.com/recode2025/CineLAN/main/apps/mobile/ios/CineLAN/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
+      "tintColor": "#E11D48",
+      "category": "photo-video",
+      "versions": [
+        {
+          "version": "0.1.0",
+          "buildVersion": "1",
+          "date": "2026-12-20T04:20:00Z",
+          "localizedDescription": "Initial v0.1.0 release with AVFoundation Pro controls, Metal skin beauty filter, LAN/Hotspot WebRTC streaming, and dual Camera/Director modes.",
+          "downloadURL": "https://github.com/recode2025/CineLAN/releases/download/v0.1.0/CineLAN-0.1.0-ios-unsigned.ipa",
+          "size": 13587069,
+          "minOSVersion": "15.1"
+        }
+      ],
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {
+          "NSCameraUsageDescription": "CineLAN 需要访问相机以采集原生 1080p/4K 视频并执行手动曝光/对焦/色温控制。",
+          "NSMicrophoneUsageDescription": "CineLAN 需要访问麦克风以采集现场同步音频并支持导播监听。",
+          "NSPhotoLibraryAddUsageDescription": "CineLAN 需要将拍摄的原片与美白瘦身修图保存到相册。",
+          "NSLocalNetworkUsageDescription": "CineLAN 使用局域网与手机热点进行零外网多机位发现和低延迟视频传输。"
+        }
+      }
+    }
+  ],
+  "news": [
+    {
+      "title": "CineLAN v0.1.0 Released",
+      "identifier": "cinelan-release-0.1.0",
+      "caption": "Initial cross-platform release for macOS, Windows, iOS, and Android.",
+      "date": "2026-12-20T04:20:00Z",
+      "tintColor": "#E11D48",
+      "appID": "com.cinelan.mobile",
+      "notify": true
+    }
+  ]
+}

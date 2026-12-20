@@ -1,0 +1,32 @@
+{
+  "name": "cinelan-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "CineLAN — Open-source LAN & Hotspot Multi-Camera Cinema Director, Native Camera & Recorder Suite",
+  "license": "MIT",
+  "packageManager": "pnpm@12.4.2",
+  "scripts": {
+    "env:check": "node scripts/check-env.mjs",
+    "dev": "pnpm --filter @cinelan/desktop dev",
+    "dev:desktop": "pnpm --filter @cinelan/desktop dev",
+    "start:desktop": "pnpm --filter @cinelan/desktop start",
+    "build": "pnpm --filter @cinelan/protocol build && pnpm --filter @cinelan/image-engine build && pnpm --filter @cinelan/desktop build",
+    "build:desktop": "pnpm --filter @cinelan/desktop build",
+    "package:mac": "pnpm build && pnpm --filter @cinelan/desktop package:mac",
+    "package:mac:signed": "bash scripts/sign-mac.sh --mode release",
+    "package:win": "pnpm build && pnpm --filter @cinelan/desktop package:win",
+    "package:ios": "bash scripts/package-ios.sh --mode unsigned",
+    "package:ios:dev": "bash scripts/package-ios.sh --mode development",
+    "package:ios:adhoc": "bash scripts/package-ios.sh --mode adhoc",
+    "package:ios:appstore": "bash scripts/package-ios.sh --mode appstore",
+    "resign:ios:auto": "bash scripts/auto-resign-ios.sh --push-device",
+    "package:android": "bash scripts/package-android.sh --apk",
+    "package:android:aab": "bash scripts/package-android.sh --aab",
+    "typecheck": "pnpm -r --if-present typecheck",
+    "test": "pnpm --filter @cinelan/protocol test && pnpm --filter @cinelan/image-engine test && pnpm --filter @cinelan/desktop test"
+  },
+  "devDependencies": {
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  }
+}
