@@ -1,4 +1,5 @@
 import {
+  DeviceEventEmitter,
   NativeEventEmitter,
   NativeModules,
   PermissionsAndroid,
@@ -120,8 +121,17 @@ interface NativeCineCameraSpec {
   getDeviceThermalState(): Promise<ThermalState>;
 }
 
+interface EventEmitterLike {
+  addListener(eventType: string, listener: (payload: unknown) => void): { remove(): void };
+}
+
 const nativeMod = NativeModules.CineCameraModule as NativeCineCameraSpec | undefined;
-const emitter = nativeMod ? new NativeEventEmitter(NativeModules.CineCameraModule) : null;
+const emitter: EventEmitterLike | null =
+  Platform.OS === 'ios' && nativeMod
+    ? (new NativeEventEmitter(NativeModules.CineCameraModule) as unknown as EventEmitterLike)
+    : Platform.OS === 'android'
+      ? (DeviceEventEmitter as unknown as EventEmitterLike)
+      : null;
 
 export const DEFAULT_LIVE_TELEMETRY: LiveCameraTelemetry = {
   sessionRunning: false,

@@ -90,16 +90,27 @@ class CineCameraModule(private val reactContext: ReactApplicationContext) :
         })
     }
 
+    private fun optString(map: ReadableMap, key: String): String? =
+        if (map.hasKey(key) && !map.isNull(key)) map.getString(key) else null
+
+    private fun optInt(map: ReadableMap, key: String): Int? =
+        if (map.hasKey(key) && !map.isNull(key)) map.getInt(key) else null
+
+    private fun optDouble(map: ReadableMap, key: String): Double? =
+        if (map.hasKey(key) && !map.isNull(key)) map.getDouble(key) else null
+
+    private fun optBoolean(map: ReadableMap, key: String): Boolean? =
+        if (map.hasKey(key) && !map.isNull(key)) map.getBoolean(key) else null
+
     @ReactMethod
     fun startSession(options: ReadableMap, promise: Promise) {
-        val position = if (options.hasKey("position")) options.getString("position") ?: "back"
-        else if (options.hasKey("lens") && options.getString("lens") == "front") "front"
-        else "back"
-        val mode = if (options.hasKey("mode")) options.getString("mode") ?: "video" else "video"
-        val width = if (options.hasKey("width")) options.getInt("width") else 1920
-        val height = if (options.hasKey("height")) options.getInt("height") else 1080
-        val fps = if (options.hasKey("fps")) options.getInt("fps") else 30
-        val colorProfile = if (options.hasKey("colorProfile")) options.getString("colorProfile") ?: "rec709" else "rec709"
+        val position = optString(options, "position")
+            ?: if (optString(options, "lens") == "front") "front" else "back"
+        val mode = optString(options, "mode") ?: "video"
+        val width = optInt(options, "width") ?: 1920
+        val height = optInt(options, "height") ?: 1080
+        val fps = optInt(options, "fps") ?: 30
+        val colorProfile = optString(options, "colorProfile") ?: "rec709"
         controller.startSession(position, mode, width, height, fps, colorProfile) { ok, err ->
             promise.resolve(Arguments.createMap().apply {
                 putBoolean("ok", ok)
@@ -176,24 +187,24 @@ class CineCameraModule(private val reactContext: ReactApplicationContext) :
     fun applySettings(settings: ReadableMap, promise: Promise) {
         val resMap = if (settings.hasKey("resolution") && !settings.isNull("resolution")) settings.getMap("resolution") else null
         controller.applySettings(
-            position = if (settings.hasKey("position")) settings.getString("position") else null,
-            lens = if (settings.hasKey("lens")) settings.getString("lens") else null,
-            autoExp = if (settings.hasKey("autoExposure")) settings.getBoolean("autoExposure") else null,
-            iso = if (settings.hasKey("iso")) settings.getInt("iso") else null,
-            shutterDenom = if (settings.hasKey("shutterDenominator")) settings.getInt("shutterDenominator") else null,
-            ev = if (settings.hasKey("exposureBias")) settings.getDouble("exposureBias").toFloat() else null,
-            autoFoc = if (settings.hasKey("autoFocus")) settings.getBoolean("autoFocus") else null,
-            focusDist = if (settings.hasKey("focusDistance")) settings.getDouble("focusDistance").toFloat() else null,
-            autoWb = if (settings.hasKey("autoWhiteBalance")) settings.getBoolean("autoWhiteBalance") else null,
-            wbKelvin = if (settings.hasKey("whiteBalanceKelvin")) settings.getInt("whiteBalanceKelvin") else null,
-            zoom = if (settings.hasKey("zoom")) settings.getDouble("zoom").toFloat() else null,
-            torch = if (settings.hasKey("torch")) settings.getBoolean("torch") else null,
-            fps = if (settings.hasKey("fps")) settings.getInt("fps") else null,
-            width = resMap?.getInt("width"),
-            height = resMap?.getInt("height"),
-            stabilization = if (settings.hasKey("stabilization")) settings.getString("stabilization") else null,
-            codec = if (settings.hasKey("codec")) settings.getString("codec") else null,
-            colorProfile = if (settings.hasKey("colorProfile")) settings.getString("colorProfile") else null
+            position = optString(settings, "position"),
+            lens = optString(settings, "lens"),
+            autoExp = optBoolean(settings, "autoExposure"),
+            iso = optInt(settings, "iso"),
+            shutterDenom = optInt(settings, "shutterDenominator"),
+            ev = optDouble(settings, "exposureBias")?.toFloat(),
+            autoFoc = optBoolean(settings, "autoFocus"),
+            focusDist = optDouble(settings, "focusDistance")?.toFloat(),
+            autoWb = optBoolean(settings, "autoWhiteBalance"),
+            wbKelvin = optInt(settings, "whiteBalanceKelvin"),
+            zoom = optDouble(settings, "zoom")?.toFloat(),
+            torch = optBoolean(settings, "torch"),
+            fps = optInt(settings, "fps"),
+            width = resMap?.let { optInt(it, "width") },
+            height = resMap?.let { optInt(it, "height") },
+            stabilization = optString(settings, "stabilization"),
+            codec = optString(settings, "codec"),
+            colorProfile = optString(settings, "colorProfile")
         )
         promise.resolve(true)
     }

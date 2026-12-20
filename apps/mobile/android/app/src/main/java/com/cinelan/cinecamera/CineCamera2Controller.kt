@@ -1,8 +1,11 @@
 package com.cinelan.cinecamera
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.ContentValues
 import android.content.Context
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageFormat
@@ -82,10 +85,16 @@ class CineCamera2Controller private constructor(private val appContext: Context)
         }
     }
 
+    private val cameraLock = Any()
     private val cameraManager = appContext.getSystemService(Context.CAMERA_SERVICE) as CameraManager
     private val mainHandler = Handler(Looper.getMainLooper())
     private var bgThread: HandlerThread? = null
     private var bgHandler: Handler? = null
+
+    @Volatile private var cachedCharsId: String? = null
+    @Volatile private var cachedChars: CameraCharacteristics? = null
+    @Volatile private var cachedBackCapsId: String? = null
+    @Volatile private var cachedBackCaps: AndroidCameraCapabilities? = null
 
     private var previewTexture: SurfaceTexture? = null
     private var previewViewWidth: Int = 0
@@ -164,9 +173,36 @@ class CineCamera2Controller private constructor(private val appContext: Context)
     }
 
     init {
-        if (orientationListener.canDetectOrientation()) {
-            orientationListener.enable()
+        mainHandler.post {
+            try {
+                if (orientationListener.canDetectOrientation()) {
+                    orientationListener.enable()
+                }
+            } catch (_: Exception) {
+                // Device lacks accelerometer / orientation sensor
+            }
         }
+    }
+
+    private fun getCharacteristicsSafe(cameraId: String): CameraCharacteristics? {
+        if (cachedCharsId == cameraId && cachedChars != null) return cachedChars
+        return try {
+            val c = cameraManager.getCameraCharacteristics(cameraId)
+            cachedCharsId = cameraId
+            cachedChars = c
+            c
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun selectSupportedFpsRange(chars: CameraCharacteristics, wantedFps: Int): Range<Int> {
+        val ranges = chars.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+        if (ranges == null || ranges.isEmpty()) return Range(wantedFps, wantedFps)
+        // Prefer exact fixed range [fps, fps], then tightest range covering wantedFps
+        ranges.firstOrNull { it.lower == wantedFps && it.upper == wantedFps }?.let { return it }
+        ranges.filter { it.upper == wantedFps }.minByOrNull { it.upper - it.lower }?.let { return it }
+        return ranges.minByOrNull { abs(it.upper - wantedFps) * 10 + (it.upper - it.lower) } ?: ranges[0]
     }
 
     private fun ensureBackgroundThread() {
@@ -248,25 +284,39 @@ class CineCamera2Controller private constructor(private val appContext: Context)
     }
 
     private fun resolveBestCameraId(position: String): String {
-        val wantFacing = if (position == "front") {
-            CameraCharacteristics.LENS_FACING_FRONT
-        } else {
-            CameraCharacteristics.LENS_FACING_BACK
-        }
-        val candidates = cameraManager.cameraIdList.filter { id ->
-            cameraManager.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING) == wantFacing
-        }
-        if (candidates.isEmpty()) return cameraManager.cameraIdList.firstOrNull() ?: "0"
-        if (position == "back") {
-            // Prefer LOGICAL_MULTI_CAMERA so CONTROL_ZOOM_RATIO switches physical lenses seamlessly
-            val logical = candidates.firstOrNull { id ->
-                val caps = cameraManager.getCameraCharacteristics(id)
-                    .get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES) ?: IntArray(0)
-                caps.contains(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_LOGICAL_MULTI_CAMERA)
+        return try {
+            val idList = cameraManager.cameraIdList
+            if (idList.isEmpty()) return "0"
+            val wantFacing = if (position == "front") {
+                CameraCharacteristics.LENS_FACING_FRONT
+            } else {
+                CameraCharacteristics.LENS_FACING_BACK
             }
-            if (logical != null) return logical
+            val candidates = idList.filter { id ->
+                try {
+                    cameraManager.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING) == wantFacing
+                } catch (_: Exception) {
+                    false
+                }
+            }
+            if (candidates.isEmpty()) return idList.first()
+            if (position == "back") {
+                // Prefer LOGICAL_MULTI_CAMERA so CONTROL_ZOOM_RATIO switches physical lenses seamlessly
+                val logical = candidates.firstOrNull { id ->
+                    val caps = try {
+                        cameraManager.getCameraCharacteristics(id)
+                            .get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)
+                    } catch (_: Exception) {
+                        null
+                    } ?: IntArray(0)
+                    caps.contains(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_LOGICAL_MULTI_CAMERA)
+                }
+                if (logical != null) return logical
+            }
+            candidates.first()
+        } catch (_: Exception) {
+            "0"
         }
-        return candidates.first()
     }
 
     private fun buildPhysicalLensMap(cameraId: String): Map<String, String> {
@@ -347,41 +397,65 @@ class CineCamera2Controller private constructor(private val appContext: Context)
 
     @SuppressLint("MissingPermission")
     private fun openCameraInternal(callback: ((Boolean, String?) -> Unit)? = null) {
-        ensureBackgroundThread()
-        closeCameraInternal()
-        try {
-            activeCameraId = resolveBestCameraId(activePosition)
-            physicalLensMap = if (activePosition == "back") buildPhysicalLensMap(activeCameraId) else emptyMap()
-            activePhysicalLens = if (activePosition == "front") "front" else "wide"
+        val granted = ContextCompat.checkSelfPermission(
+            appContext,
+            Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!granted) {
+            callback?.let { mainHandler.post { it(false, "未授予相机权限") } }
+            return
+        }
+        synchronized(cameraLock) {
+            ensureBackgroundThread()
+            closeCameraInternalLocked()
+            try {
+                activeCameraId = resolveBestCameraId(activePosition)
+                cachedCharsId = null
+                cachedChars = null
+                physicalLensMap = if (activePosition == "back") buildPhysicalLensMap(activeCameraId) else emptyMap()
+                activePhysicalLens = if (activePosition == "front") "front" else "wide"
 
-            cameraManager.openCamera(
-                activeCameraId,
-                object : CameraDevice.StateCallback() {
-                    override fun onOpened(camera: CameraDevice) {
-                        cameraDevice = camera
-                        createPreviewSession(null)
-                        callback?.let { mainHandler.post { it(true, null) } }
-                    }
+                cameraManager.openCamera(
+                    activeCameraId,
+                    object : CameraDevice.StateCallback() {
+                        override fun onOpened(camera: CameraDevice) {
+                            synchronized(cameraLock) {
+                                cameraDevice = camera
+                            }
+                            createPreviewSession(null)
+                            callback?.let { mainHandler.post { it(true, null) } }
+                        }
 
-                    override fun onDisconnected(camera: CameraDevice) {
-                        camera.close()
-                        cameraDevice = null
-                    }
+                        override fun onDisconnected(camera: CameraDevice) {
+                            synchronized(cameraLock) {
+                                try { camera.close() } catch (_: Exception) {}
+                                if (cameraDevice === camera) cameraDevice = null
+                            }
+                        }
 
-                    override fun onError(camera: CameraDevice, error: Int) {
-                        camera.close()
-                        cameraDevice = null
-                        callback?.let { mainHandler.post { it(false, "Camera2 error code $error") } }
-                    }
-                },
-                bgHandler
-            )
-        } catch (err: Exception) {
-            callback?.let { mainHandler.post { it(false, err.message ?: "无法打开相机") } }
+                        override fun onError(camera: CameraDevice, error: Int) {
+                            synchronized(cameraLock) {
+                                try { camera.close() } catch (_: Exception) {}
+                                if (cameraDevice === camera) cameraDevice = null
+                            }
+                            callback?.let { mainHandler.post { it(false, "Camera2 error code $error") } }
+                        }
+                    },
+                    bgHandler
+                )
+            } catch (err: Exception) {
+                callback?.let { mainHandler.post { it(false, err.message ?: "无法打开相机") } }
+            }
         }
     }
 
     private fun closeCameraInternal() {
+        synchronized(cameraLock) {
+            closeCameraInternalLocked()
+        }
+    }
+
+    private fun closeCameraInternalLocked() {
         try {
             if (isRecording) {
                 stopLocalRecording()
@@ -411,11 +485,23 @@ class CineCamera2Controller private constructor(private val appContext: Context)
         }
     }
 
-    private fun createPreviewSession(recordingSurface: Surface?) {
-        val camera = cameraDevice ?: return
-        val texture = previewTexture ?: return
+    private fun createPreviewSession(
+        recordingSurface: Surface?,
+        onConfiguredCallback: ((Boolean, String?) -> Unit)? = null
+    ) {
+        val camera = cameraDevice ?: run {
+            onConfiguredCallback?.invoke(false, "相机未就绪")
+            return
+        }
+        val texture = previewTexture ?: run {
+            onConfiguredCallback?.invoke(false, "预览表面未就绪")
+            return
+        }
         try {
-            val chars = cameraManager.getCameraCharacteristics(activeCameraId)
+            val chars = getCharacteristicsSafe(activeCameraId) ?: run {
+                onConfiguredCallback?.invoke(false, "无法读取相机参数")
+                return
+            }
             val map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
             val prefer4x3 = (captureMode == "photo" && recordingSurface == null)
 
@@ -488,15 +574,20 @@ class CineCamera2Controller private constructor(private val appContext: Context)
                         captureSession = session
                         try {
                             session.setRepeatingRequest(builder.build(), repeatingCallback, bgHandler)
-                        } catch (_: Exception) {
+                            onConfiguredCallback?.invoke(true, null)
+                        } catch (e: Exception) {
+                            onConfiguredCallback?.invoke(false, e.message)
                         }
                     }
 
-                    override fun onConfigureFailed(session: CameraCaptureSession) {}
+                    override fun onConfigureFailed(session: CameraCaptureSession) {
+                        onConfiguredCallback?.invoke(false, "Camera2 会话配置失败")
+                    }
                 },
                 bgHandler
             )
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            onConfiguredCallback?.invoke(false, e.message)
         }
     }
 
@@ -511,8 +602,8 @@ class CineCamera2Controller private constructor(private val appContext: Context)
                 if (ns > 0) measuredShutterDenom = max(1, (1_000_000_000L / ns).toInt())
             }
             result.get(CaptureResult.LENS_FOCUS_DISTANCE)?.let { diopters ->
-                val chars = try { cameraManager.getCameraCharacteristics(activeCameraId) } catch (_: Exception) { null }
-                val minD = chars?.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 10f
+                val minD = getCharacteristicsSafe(activeCameraId)
+                    ?.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 10f
                 if (minD > 0f) measuredFocusPos = (1f - (diopters / minD)).coerceIn(0f, 1f)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -542,10 +633,10 @@ class CineCamera2Controller private constructor(private val appContext: Context)
     }
 
     private fun applyBuilderParams(builder: CaptureRequest.Builder) {
-        val chars = try { cameraManager.getCameraCharacteristics(activeCameraId) } catch (_: Exception) { return }
+        val chars = getCharacteristicsSafe(activeCameraId) ?: return
         val caps = probeBackPrimaryCamera()
-        val fpsClamped = targetFps.coerceIn(24, 60)
-        builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, Range(fpsClamped, fpsClamped))
+        val fpsRange = selectSupportedFpsRange(chars, targetFps.coerceIn(24, 60))
+        builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fpsRange)
 
         if (autoExposure || !caps.supportsManualSensor) {
             builder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
@@ -852,14 +943,47 @@ class CineCamera2Controller private constructor(private val appContext: Context)
             recorder.setOrientationHint(computeJpegOrientation())
             recorder.prepare()
             mediaRecorder = recorder
-            createPreviewSession(recorder.surface)
-            bgHandler?.postDelayed({
+            createPreviewSession(recorder.surface) { ok, err ->
+                if (!ok) {
+                    try { recorder.reset(); recorder.release() } catch (_: Exception) {}
+                    mediaRecorder = null
+                    isRecording = false
+                    mainHandler.post {
+                        onRecordingFinished?.invoke(
+                            mapOf(
+                                "filePath" to currentRecordingPath,
+                                "fileName" to file.name,
+                                "durationMs" to 0.0,
+                                "sizeBytes" to 0.0,
+                                "savedToPhotos" to false,
+                                "error" to (err ?: "录制会话配置失败")
+                            )
+                        )
+                    }
+                    return@createPreviewSession
+                }
                 try {
                     recorder.start()
+                    recordingStartedAtMs = System.currentTimeMillis()
                     isRecording = true
-                } catch (_: Exception) {
+                } catch (e: Exception) {
+                    try { recorder.reset(); recorder.release() } catch (_: Exception) {}
+                    mediaRecorder = null
+                    isRecording = false
+                    mainHandler.post {
+                        onRecordingFinished?.invoke(
+                            mapOf(
+                                "filePath" to currentRecordingPath,
+                                "fileName" to file.name,
+                                "durationMs" to 0.0,
+                                "sizeBytes" to 0.0,
+                                "savedToPhotos" to false,
+                                "error" to (e.message ?: "启动录制失败")
+                            )
+                        )
+                    }
                 }
-            }, 250)
+            }
             mapOf("ok" to true, "filePath" to currentRecordingPath)
         } catch (err: Exception) {
             isRecording = false
@@ -1080,11 +1204,31 @@ class CineCamera2Controller private constructor(private val appContext: Context)
 
     fun probeBackPrimaryCamera(): AndroidCameraCapabilities {
         val backId = resolveBestCameraId("back")
-        val hasFront = cameraManager.cameraIdList.any { id ->
-            cameraManager.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING) ==
-                CameraCharacteristics.LENS_FACING_FRONT
+        if (cachedBackCapsId == backId && cachedBackCaps != null) {
+            return cachedBackCaps!!
         }
-        val chars = cameraManager.getCameraCharacteristics(backId)
+        val chars = getCharacteristicsSafe(backId) ?: return AndroidCameraCapabilities(
+            hardwareLevel = "limited",
+            lenses = listOf("wide"),
+            zoomPresets = listOf(1.0),
+            hasFrontCamera = false,
+            supportsManualSensor = false,
+            supportsManualFocus = false,
+            supportsManualWb = false,
+            isoRange = Pair(100, 3200),
+            shutterDenominatorRange = Pair(24, 4000),
+            zoomRange = Pair(1.0f, 4.0f),
+            fpsOptions = listOf(30),
+            supportsFlash = false
+        )
+        val hasFront = try {
+            cameraManager.cameraIdList.any { id ->
+                try {
+                    cameraManager.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING) ==
+                        CameraCharacteristics.LENS_FACING_FRONT
+                } catch (_: Exception) { false }
+            }
+        } catch (_: Exception) { false }
         val hwLevelInt = chars.get(CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL)
             ?: CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_LIMITED
         val hwLevel = when (hwLevelInt) {
@@ -1116,7 +1260,7 @@ class CineCamera2Controller private constructor(private val appContext: Context)
         if (maxAeFps >= 60) fpsList.add(60)
         if (maxAeFps >= 120) fpsList.add(120)
 
-        return AndroidCameraCapabilities(
+        val result = AndroidCameraCapabilities(
             hardwareLevel = hwLevel,
             lenses = lenses,
             zoomPresets = zoomPresets,
@@ -1130,6 +1274,9 @@ class CineCamera2Controller private constructor(private val appContext: Context)
             fpsOptions = fpsList,
             supportsFlash = flash
         )
+        cachedBackCapsId = backId
+        cachedBackCaps = result
+        return result
     }
 
     /** Compute center-crop aspect-fill matrix for a portrait TextureView so video is never stretched. */

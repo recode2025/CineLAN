@@ -13,9 +13,14 @@ class CineCameraPreviewView(context: Context) : TextureView(context), TextureVie
     }
 
     private fun applyTransform(viewW: Int, viewH: Int) {
-        val ctrl = CineCamera2Controller.getInstance(context)
-        val matrix = ctrl.computeCenterCropTransform(viewW, viewH, ctrl.getCurrentPreviewBufferSize())
-        setTransform(matrix)
+        if (viewW <= 0 || viewH <= 0) return
+        try {
+            val ctrl = CineCamera2Controller.getInstance(context)
+            val matrix = ctrl.computeCenterCropTransform(viewW, viewH, ctrl.getCurrentPreviewBufferSize())
+            setTransform(matrix)
+        } catch (_: Exception) {
+            // Ignore transient transform errors while surface tears down
+        }
     }
 
     override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
